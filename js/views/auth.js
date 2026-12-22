@@ -18,51 +18,23 @@ CampusVLab.AuthView = (function () {
       container.innerHTML = `
         <div class="auth-page">
           <div class="auth-shell">
-            <!-- Left Info / Brand Panel -->
+            <!-- Left Brand Panel (Exact Sunset Palette) -->
             <section class="auth-brand-panel">
               <div class="auth-brand-top">
                 <div class="brand-logo" aria-hidden="true">
-                  <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+                  <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
                     <path d="M12 4h8M13 4v7.5l-6.2 11A3 3 0 0 0 9.4 27h13.2a3 3 0 0 0 2.6-4.5L19 11.5V4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
                     <path d="M9.5 19.5h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    <circle cx="13.5" cy="23" r="1.4" fill="currentColor"/>
-                    <circle cx="18.5" cy="22" r="1" fill="currentColor"/>
                   </svg>
                 </div>
-                <div>
-                  <div class="auth-brand-title">CampusVLab</div>
-                  <div class="auth-brand-sub">Full-Stack Virtual CS Laboratory</div>
-                </div>
+                <div class="auth-brand-title">CampusVLab</div>
               </div>
 
-              <h1 class="auth-hero-heading">Learn, Simulate &amp; Save Your Lab Records</h1>
-              <p class="auth-hero-text">
-                Register once to create your personal student or faculty account in our SQLite database.
-                Every time you log in, your completed tasks, observations, viva scores, and lab records load automatically.
-              </p>
-
-              <div class="auth-feature-list">
-                <div class="auth-feature-item">
-                  <span class="auth-feature-icon">${CampusVLab.Icons.get('database', 17)}</span>
-                  <div>
-                    <strong>Real Database Storage</strong>
-                    <span>Accounts, hashed passwords, sessions &amp; progress saved in SQLite.</span>
-                  </div>
-                </div>
-                <div class="auth-feature-item">
-                  <span class="auth-feature-icon">${CampusVLab.Icons.get('shield', 17)}</span>
-                  <div>
-                    <strong>Verified Login Access</strong>
-                    <span>Checks if your email or roll number exists before entering the lab.</span>
-                  </div>
-                </div>
-                <div class="auth-feature-item">
-                  <span class="auth-feature-icon">${CampusVLab.Icons.get('flask', 17)}</span>
-                  <div>
-                    <strong>6 Interactive CS Labs</strong>
-                    <span>DSA, DBMS SQL, OS Scheduling, Networks, Digital Logic &amp; Coding.</span>
-                  </div>
-                </div>
+              <div>
+                <h1 class="auth-hero-heading">Learn by Doing</h1>
+                <p class="auth-hero-text">
+                  Clean, interactive CS virtual labs. Register once, sign in anytime, and keep your progress saved.
+                </p>
               </div>
 
               <div class="auth-db-badge ${dbInfo.connected ? 'ok' : 'warn'}" id="auth-db-status">
@@ -115,8 +87,11 @@ CampusVLab.AuthView = (function () {
                     ${CampusVLab.Icons.get('arrowRight', 16)} Login &amp; Enter Virtual Lab
                   </button>
                   <p class="auth-switch-hint">
-                    New student or faculty?
-                    <button type="button" class="auth-link-btn" data-mode="register">Register an account first</button>
+                    New here?
+                    <button type="button" class="auth-link-btn" data-mode="register">Register an account</button>
+                  </p>
+                  <p class="text-sm text-muted" style="text-align:center;margin:6px 0 0;">
+                    Super Admin: <code>admin@campusvlab.edu</code> / <code>admin123</code>
                   </p>
                 </form>
               ` : `
@@ -140,20 +115,19 @@ CampusVLab.AuthView = (function () {
                   </div>
                   <div class="auth-row-2">
                     <div class="auth-field">
-                      <label class="field-label" for="reg-dept">Department</label>
+                      <label class="field-label" for="reg-dept">Department / Class</label>
                       <select id="reg-dept" name="department" class="select">
-                        <option value="Computer Science & Engineering" ${(fv.department || '') === 'Computer Science & Engineering' ? 'selected' : ''}>CSE</option>
-                        <option value="Information Technology" ${fv.department === 'Information Technology' ? 'selected' : ''}>IT</option>
-                        <option value="Electronics & Communication" ${fv.department === 'Electronics & Communication' ? 'selected' : ''}>ECE</option>
-                        <option value="Artificial Intelligence & DS" ${fv.department === 'Artificial Intelligence & DS' ? 'selected' : ''}>AI &amp; DS</option>
+                        ${['BSc CS I', 'BSc CS II', 'BSc CS III', 'MSc CS I', 'MSc CS II'].map(cls =>
+                          `<option value="${cls}" ${(fv.department || 'BSc CS I') === cls ? 'selected' : ''}>${cls}</option>`
+                        ).join('')}
                       </select>
                     </div>
                     <div class="auth-field">
                       <label class="field-label" for="reg-sem">Semester</label>
                       <select id="reg-sem" name="semester" class="select">
-                        ${[1,2,3,4,5,6,7,8].map(n => {
+                        ${[1,2,3,4,5,6].map(n => {
                           const v = `Semester ${n}`;
-                          const sel = (fv.semester || 'Semester 5') === v ? 'selected' : '';
+                          const sel = (fv.semester || 'Semester 1') === v ? 'selected' : '';
                           return `<option value="${v}" ${sel}>${v}</option>`;
                         }).join('')}
                       </select>
@@ -163,7 +137,7 @@ CampusVLab.AuthView = (function () {
                     <label class="field-label" for="reg-role">Account Role</label>
                     <select id="reg-role" name="role" class="select">
                       <option value="student" ${(fv.role || 'student') === 'student' ? 'selected' : ''}>Student</option>
-                      <option value="faculty" ${fv.role === 'faculty' ? 'selected' : ''}>Faculty / Lab Guide</option>
+                      <option value="faculty" ${fv.role === 'faculty' ? 'selected' : ''}>Staff / Faculty</option>
                     </select>
                   </div>
                   <div class="auth-row-2">

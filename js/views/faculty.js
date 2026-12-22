@@ -1,214 +1,309 @@
 /* ============================================================================
-   CampusVLab — Faculty / Guide Review Portal
-   Simulated student cohort progress + current student live record review
+   CampusVLab — Staff / Faculty Portal
+   Features: Attendance Management, Mark Scoring & Lab Record Approvals
    ============================================================================ */
 window.CampusVLab = window.CampusVLab || {};
 
 CampusVLab.FacultyView = (function () {
   const esc = (s) => CampusVLab.UI.esc(s);
+  const CLASSES = ['All', 'BSc CS I', 'BSc CS II', 'BSc CS III', 'MSc CS I', 'MSc CS II'];
+  const LAB_OPTS = [
+    { id: 'dsa', label: 'DSA & Algorithms' },
+    { id: 'dbms', label: 'DBMS & SQL' },
+    { id: 'os', label: 'OS Scheduling' },
+    { id: 'networks', label: 'Networks & OSI' },
+    { id: 'digital', label: 'Digital Logic' },
+    { id: 'coding', label: 'Programming Lab' }
+  ];
+
+  let activeTab = 'attendance'; // attendance | marks | reviews
+  let selectedClass = 'All';
+  let selectedLab = 'dsa';
+  let selectedDate = new Date().toISOString().slice(0, 10);
+  let searchText = '';
 
   async function render(container) {
-    CampusVLab.UI.setBreadcrumb(['CampusVLab', 'Faculty Portal']);
-    const state = CampusVLab.Store.get();
-    const myStats = CampusVLab.Store.getOverallStats();
-
-    // Load real registered students from SQLite database
-    let dbStudents = [];
-    let dbLoaded = false;
-    if (window.CampusVLab.API) {
-      try {
-        const res = await CampusVLab.API.getCohort();
-        dbStudents = res.students || [];
-        dbLoaded = true;
-      } catch (e) {
-        dbLoaded = false;
-      }
+    container.innerHTML = `<div class="card"><p class="text-muted">Loading students...</p></div>`;
+    let students = [];
+    try {
+      const res = await CampusVLab.API.getCohort(selectedDate, selectedLab);
+      students = res.students || [];
+      selectedDate = res.date || selectedDate;
+    } catch (err) {
+      container.innerHTML = `<div class="callout" style="border-left-color:var(--danger);background:var(--danger-soft);"><strong>Error:</strong> ${esc(err.message)}</div>`;
+      return;
     }
 
-    const mappedDbStudents = dbStudents.map(s => ({
-      userId: s.userId,
-      rollNo: s.rollNo,
-      name: s.isSelf ? `${s.name} (You · DB)` : `${s.name} (Registered)`,
-      sem: s.sem,
-      completed: s.isSelf ? myStats.completedLabs : s.completed,
-      avgQuiz: s.isSelf ? (myStats.quizzesTaken ? myStats.quizAvg : 0) : s.avgQuiz,
-      status: s.status,
-      lastActive: s.isSelf ? 'Active now' : s.lastActive,
-      isLive: s.isSelf,
-      isDb: true
-    }));
+    // Track in-memory edits before Save
+    const attEdits = {};
+    const markEdits = {};
+    students.forEach(s => {
+      attEdits[s.userId] = { status: s.dayStatus || 'Present', notes: s.dayNotes || '' };
+      markEdits[s.userId] = { score: s.labScore !== null && s.labScore !== undefined ? s.labScore : '', remarks: s.labRemarks || '' };
+    });
 
-    const hasSelfInDb = mappedDbStudents.some(s => s.isLive);
-    const liveSelfRow = !hasSelfInDb ? [{
-      rollNo: state.profile.rollNo,
-      name: `${state.profile.name} (You · Live)`,
-      sem: state.profile.semester.replace('Semester ', 'Sem '),
-      completed: myStats.completedLabs,
-      avgQuiz: myStats.quizzesTaken ? myStats.quizAvg : 0,
-      status: myStats.submittedCount >= myStats.totalLabs ? 'Pending Review' : (myStats.overallPct > 0 ? 'In Progress' : 'Not Started'),
-      lastActive: 'Active now',
-      isLive: true,
-      isDb: false
-    }] : [];
+    function filteredStudents() {
+      const q = searchText.trim().toLowerCase();
+      return students.filter(s => {
+        const clsOk = selectedClass === 'All' || s.department === selectedClass;
+        const qOk = !q || s.name.toLowerCase().includes(q) || s.rollNo.toLowerCase().includes(q);
+        return clsOk && qOk;
+      });
+    }
 
-    // Combine real registered SQLite students with optional demo cohort rows
-    const combined = [
-      ...liveSelfRow,
-      ...mappedDbStudents,
-      ...state.cohort.filter(c => !mappedDbStudents.some(d => d.rollNo.toLowerCase() === c.rollNo.toLowerCase()))
-    ];
-
-    const avgCohortPct = Math.round(combined.reduce((s, x) => s + (x.completed / 6) * 100, 0) / combined.length);
-    const quizVals = combined.filter(x => x.avgQuiz > 0).map(x => x.avgQuiz);
-    const avgCohortQuiz = quizVals.length ? Math.round(quizVals.reduce((a, b) => a + b, 0) / quizVals.length) : 0;
-    const pendingCount = combined.filter(x => x.status === 'Pending Review').length;
-
-    container.innerHTML = `
-      <div class="page-header">
-        <div>
-          <h1 class="page-title">Faculty & Guide Evaluation Portal</h1>
-          <p class="page-subtitle">Cohort dashboard for <strong>${esc(state.profile.guideName)}</strong> · Review registered SQLite students, viva scores, and approve records.</p>
-        </div>
-        <button id="fac-export" class="btn btn-primary">
-          ${CampusVLab.Icons.get('download', 15)} Export Class CSV
-        </button>
-      </div>
-
-      <div class="callout ${dbLoaded ? 'callout-teal' : 'callout-amber'} mb-3 text-sm">
-        ${dbLoaded
-          ? `<strong>Database Connected:</strong> Showing <strong>${dbStudents.length}</strong> real registered student account(s) from SQLite (<code>data/campusvlab.db</code>) plus seeded demo records. Approve/Revise actions on registered students persist in the database!`
-          : `<strong>Demo Mode Notice:</strong> Could not load live database cohort right now. Showing local demo records.`}
-      </div>
-
-      <div class="grid grid-4 mb-3">
-        <div class="card card-compact kpi-card">
-          <div class="kpi-icon" style="background:var(--primary-soft);color:var(--primary);">${CampusVLab.Icons.get('users', 22)}</div>
-          <div><div class="kpi-value">${combined.length}</div><div class="kpi-label">Enrolled Students</div></div>
-        </div>
-        <div class="card card-compact kpi-card">
-          <div class="kpi-icon" style="background:var(--accent-soft);color:var(--accent);">${CampusVLab.Icons.get('bars', 22)}</div>
-          <div><div class="kpi-value">${avgCohortPct}%</div><div class="kpi-label">Avg Lab Completion</div></div>
-        </div>
-        <div class="card card-compact kpi-card">
-          <div class="kpi-icon" style="background:var(--success-soft);color:var(--success);">${CampusVLab.Icons.get('award', 22)}</div>
-          <div><div class="kpi-value">${avgCohortQuiz}%</div><div class="kpi-label">Avg Viva Quiz Score</div></div>
-        </div>
-        <div class="card card-compact kpi-card">
-          <div class="kpi-icon" style="background:var(--warning-soft);color:var(--warning);">${CampusVLab.Icons.get('clock', 22)}</div>
-          <div><div class="kpi-value">${pendingCount}</div><div class="kpi-label">Pending Reviews</div></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
+    function draw() {
+      const list = filteredStudents();
+      container.innerHTML = `
+        <div class="page-header">
           <div>
-            <h3 class="card-title">Student Lab Submissions & Approval Queue</h3>
-            <p class="card-subtitle">Filter by status or approve completed lab records</p>
+            <h1 class="page-title">Staff / Faculty Portal</h1>
+            <p class="page-subtitle">Manage student attendance, lab marks, and session approvals.</p>
           </div>
-          <div class="flex gap-2" style="flex-wrap:wrap;">
-            <input id="fac-search" class="input" style="width:210px;" placeholder="Search name or roll no..." />
-            <select id="fac-filter" class="select" style="width:165px;">
-              <option value="all">All Statuses</option>
-              <option value="Pending Review">Pending Review</option>
-              <option value="Approved">Approved</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Revision Needed">Revision Needed</option>
+          <div class="flex gap-2">
+            <button id="fac-export" class="btn btn-secondary btn-sm">${CampusVLab.Icons.get('download', 14)} Export CSV</button>
+          </div>
+        </div>
+
+        <div class="lab-tabs">
+          <button class="lab-tab ${activeTab === 'attendance' ? 'active' : ''}" data-ftab="attendance">Attendance</button>
+          <button class="lab-tab ${activeTab === 'marks' ? 'active' : ''}" data-ftab="marks">Mark Scoring</button>
+          <button class="lab-tab ${activeTab === 'reviews' ? 'active' : ''}" data-ftab="reviews">Lab Submissions</button>
+        </div>
+
+        <div class="control-bar">
+          <div class="control-group">
+            <label>Class</label>
+            <select id="fac-class" class="select" style="width:140px;">
+              ${CLASSES.map(c => `<option value="${c}" ${selectedClass === c ? 'selected' : ''}>${c}</option>`).join('')}
             </select>
           </div>
+          <div class="control-group">
+            <label>Lab</label>
+            <select id="fac-lab" class="select" style="width:170px;">
+              ${LAB_OPTS.map(l => `<option value="${l.id}" ${selectedLab === l.id ? 'selected' : ''}>${l.label}</option>`).join('')}
+            </select>
+          </div>
+          ${activeTab === 'attendance' ? `
+            <div class="control-group">
+              <label>Date</label>
+              <input id="fac-date" type="date" class="input" style="width:155px;" value="${esc(selectedDate)}" />
+            </div>
+          ` : ''}
+          <div class="control-group" style="margin-left:auto;">
+            <input id="fac-search" class="input" style="width:190px;" placeholder="Search student or ID..." value="${esc(searchText)}" />
+          </div>
         </div>
 
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Roll No.</th>
-                <th>Student Name</th>
-                <th>Labs Done</th>
-                <th>Avg Viva Score</th>
-                <th>Last Active</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="fac-tbody"></tbody>
-          </table>
-        </div>
-      </div>
-    `;
+        <div id="fac-body"></div>
+      `;
 
-    function badgeFor(status) {
-      if (status === 'Approved') return 'badge-green';
-      if (status === 'Pending Review') return 'badge-amber';
-      if (status === 'Revision Needed') return 'badge-red';
-      return 'badge-blue';
-    }
+      const body = container.querySelector('#fac-body');
 
-    function renderRows() {
-      const q = container.querySelector('#fac-search').value.toLowerCase();
-      const filter = container.querySelector('#fac-filter').value;
-      const filtered = combined.filter(s => {
-        const matchQ = s.name.toLowerCase().includes(q) || s.rollNo.toLowerCase().includes(q);
-        const matchF = filter === 'all' || s.status === filter;
-        return matchQ && matchF;
-      });
+      if (!list.length) {
+        body.innerHTML = `<div class="card"><p class="text-muted" style="margin:0;">No registered students found for this filter. Students appear here automatically once they register.</p></div>`;
+      } else if (activeTab === 'attendance') {
+        body.innerHTML = `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Attendance — ${esc(selectedDate)}</h3>
+                <p class="card-subtitle">${list.length} student(s) · Saved directly to SQLite</p>
+              </div>
+              <div class="flex gap-2">
+                <button id="att-all-present" class="btn btn-secondary btn-sm">Mark All Present</button>
+                <button id="att-save" class="btn btn-primary btn-sm">Save Attendance</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Roll No.</th><th>Student</th><th>Class</th><th>Overall %</th><th>Status (${esc(selectedDate)})</th><th>Note</th></tr></thead>
+                <tbody>
+                  ${list.map(s => {
+                    const cur = attEdits[s.userId] || { status: 'Present', notes: '' };
+                    return `
+                      <tr>
+                        <td class="mono font-bold">${esc(s.rollNo)}</td>
+                        <td>${esc(s.name)}</td>
+                        <td><span class="badge badge-slate">${esc(s.department)}</span></td>
+                        <td class="mono">${s.attendanceTotal ? `${s.attendancePct}%` : '—'}</td>
+                        <td>
+                          <div class="att-btn-group">
+                            ${['Present', 'Absent', 'Late'].map(st => `
+                              <button type="button" class="att-btn ${st.toLowerCase()} ${cur.status === st ? 'active' : ''}" data-att-uid="${s.userId}" data-att-val="${st}">${st[0]}</button>
+                            `).join('')}
+                          </div>
+                        </td>
+                        <td><input class="input" style="min-width:140px;padding:5px 8px;" data-att-note="${s.userId}" value="${esc(cur.notes)}" placeholder="Optional note" /></td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
 
-      const tbody = container.querySelector('#fac-tbody');
-      tbody.innerHTML = filtered.map(s => `
-        <tr>
-          <td class="mono font-bold">${esc(s.rollNo)}</td>
-          <td>${esc(s.name)}</td>
-          <td class="mono">${s.completed} / 6</td>
-          <td class="mono"><strong>${s.avgQuiz ? s.avgQuiz + '%' : '—'}</strong></td>
-          <td class="text-muted text-sm">${esc(s.lastActive)}</td>
-          <td><span class="badge ${badgeFor(s.status)}">${esc(s.status)}</span></td>
-          <td>
-            ${s.isLive
-              ? `<button class="btn btn-secondary btn-sm" onclick="CampusVLab.App.navigate('dashboard')">View Live</button>`
-              : `
-                <div class="flex gap-2">
-                  <button class="btn btn-success btn-sm" data-approve="${esc(s.rollNo)}" data-uid="${s.userId || ''}">Approve</button>
-                  <button class="btn btn-ghost btn-sm" data-revise="${esc(s.rollNo)}" data-uid="${s.userId || ''}">Revise</button>
-                </div>
-              `
-            }
-          </td>
-        </tr>
-      `).join('');
-
-      async function handleReview(rollNo, userId, status, toastType) {
-        if (userId && window.CampusVLab.API) {
+        body.querySelectorAll('[data-att-uid]').forEach(btn => {
+          btn.onclick = () => {
+            const uid = Number(btn.dataset.attUid);
+            attEdits[uid].status = btn.dataset.attVal;
+            draw();
+          };
+        });
+        body.querySelectorAll('[data-att-note]').forEach(inp => {
+          inp.oninput = () => { attEdits[Number(inp.dataset.attNote)].notes = inp.value; };
+        });
+        body.querySelector('#att-all-present').onclick = () => {
+          list.forEach(s => { attEdits[s.userId].status = 'Present'; });
+          draw();
+        };
+        body.querySelector('#att-save').onclick = async () => {
+          const records = list.map(s => ({
+            userId: s.userId,
+            date: selectedDate,
+            labId: selectedLab,
+            status: attEdits[s.userId].status,
+            notes: attEdits[s.userId].notes
+          }));
           try {
-            await CampusVLab.API.reviewStudent(Number(userId), status);
+            const res = await CampusVLab.API.saveAttendance(records);
+            CampusVLab.UI.toast(res.message, 'success');
+            render(container);
           } catch (err) {
-            CampusVLab.UI.toast(err.message || 'Could not save review', 'error');
-            return;
+            CampusVLab.UI.toast(err.message, 'error');
           }
-        } else {
-          CampusVLab.Store.updateCohortStatus(rollNo, status);
-        }
-        CampusVLab.UI.toast(`${status === 'Approved' ? 'Approved' : 'Marked revision requested for'} ${rollNo}`, toastType);
-        render(container);
+        };
+      } else if (activeTab === 'marks') {
+        const labTitle = (LAB_OPTS.find(l => l.id === selectedLab) || {}).label || selectedLab;
+        body.innerHTML = `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Mark Scoring — ${esc(labTitle)}</h3>
+                <p class="card-subtitle">Enter marks out of 100 and save to database.</p>
+              </div>
+              <button id="marks-save" class="btn btn-primary btn-sm">Save All Marks</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Roll No.</th><th>Student</th><th>Class</th><th>Quiz Avg</th><th>Overall Avg</th><th>Mark (/100)</th><th>Remarks</th></tr></thead>
+                <tbody>
+                  ${list.map(s => {
+                    const m = markEdits[s.userId];
+                    return `
+                      <tr>
+                        <td class="mono font-bold">${esc(s.rollNo)}</td>
+                        <td>${esc(s.name)}</td>
+                        <td><span class="badge badge-slate">${esc(s.department)}</span></td>
+                        <td class="mono">${s.avgQuiz ? s.avgQuiz + '%' : '—'}</td>
+                        <td class="mono">${s.avgMark !== null ? s.avgMark + '%' : '—'}</td>
+                        <td><input type="number" min="0" max="100" step="0.5" class="input mono" style="width:92px;padding:5px 8px;" data-mark-score="${s.userId}" value="${esc(m.score)}" placeholder="0-100" /></td>
+                        <td><input class="input" style="min-width:150px;padding:5px 8px;" data-mark-rem="${s.userId}" value="${esc(m.remarks)}" placeholder="Good work / Revise" /></td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+        body.querySelectorAll('[data-mark-score]').forEach(inp => {
+          inp.oninput = () => { markEdits[Number(inp.dataset.markScore)].score = inp.value; };
+        });
+        body.querySelectorAll('[data-mark-rem]').forEach(inp => {
+          inp.oninput = () => { markEdits[Number(inp.dataset.markRem)].remarks = inp.value; };
+        });
+        body.querySelector('#marks-save').onclick = async () => {
+          const records = list
+            .filter(s => markEdits[s.userId].score !== '' && markEdits[s.userId].score !== null)
+            .map(s => ({
+              userId: s.userId,
+              labId: selectedLab,
+              score: Number(markEdits[s.userId].score),
+              maxScore: 100,
+              remarks: markEdits[s.userId].remarks
+            }));
+          if (!records.length) {
+            return CampusVLab.UI.toast('Enter at least one mark before saving.', 'warning');
+          }
+          try {
+            const res = await CampusVLab.API.saveMarks(records);
+            CampusVLab.UI.toast(res.message, 'success');
+            render(container);
+          } catch (err) {
+            CampusVLab.UI.toast(err.message, 'error');
+          }
+        };
+      } else {
+        body.innerHTML = `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Lab Submissions & Approvals</h3>
+                <p class="card-subtitle">Review completed student sessions.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Roll No.</th><th>Student</th><th>Class</th><th>Completed</th><th>Submitted</th><th>Attendance</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                  ${list.map(s => {
+                    const bCls = s.status === 'Approved' ? 'badge-green' : s.status === 'Pending Review' ? 'badge-amber' : s.status === 'Revision Needed' ? 'badge-red' : 'badge-blue';
+                    return `
+                      <tr>
+                        <td class="mono font-bold">${esc(s.rollNo)}</td>
+                        <td>${esc(s.name)}</td>
+                        <td><span class="badge badge-slate">${esc(s.department)}</span></td>
+                        <td class="mono">${s.completed} / 6</td>
+                        <td class="mono">${s.submitted}</td>
+                        <td class="mono">${s.attendanceTotal ? `${s.attendancePct}%` : '—'}</td>
+                        <td><span class="badge ${bCls}">${esc(s.status)}</span></td>
+                        <td>
+                          <div class="flex gap-2">
+                            <button class="btn btn-success btn-sm" data-rev-uid="${s.userId}" data-rev-st="Approved">Approve</button>
+                            <button class="btn btn-ghost btn-sm" data-rev-uid="${s.userId}" data-rev-st="Revision Needed">Revise</button>
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+        body.querySelectorAll('[data-rev-uid]').forEach(btn => {
+          btn.onclick = async () => {
+            try {
+              const res = await CampusVLab.API.reviewStudent(Number(btn.dataset.revUid), btn.dataset.revSt);
+              CampusVLab.UI.toast(res.message, 'success');
+              render(container);
+            } catch (err) {
+              CampusVLab.UI.toast(err.message, 'error');
+            }
+          };
+        });
       }
 
-      tbody.querySelectorAll('[data-approve]').forEach(btn => {
-        btn.onclick = () => handleReview(btn.dataset.approve, btn.dataset.uid, 'Approved', 'success');
+      // Bind common controls
+      container.querySelectorAll('[data-ftab]').forEach(btn => {
+        btn.onclick = () => { activeTab = btn.dataset.ftab; draw(); };
       });
-      tbody.querySelectorAll('[data-revise]').forEach(btn => {
-        btn.onclick = () => handleReview(btn.dataset.revise, btn.dataset.uid, 'Revision Needed', 'warning');
-      });
+      container.querySelector('#fac-class').onchange = (e) => { selectedClass = e.target.value; draw(); };
+      container.querySelector('#fac-lab').onchange = (e) => { selectedLab = e.target.value; render(container); };
+      const dateEl = container.querySelector('#fac-date');
+      if (dateEl) dateEl.onchange = (e) => { selectedDate = e.target.value; render(container); };
+      container.querySelector('#fac-search').oninput = (e) => { searchText = e.target.value; draw(); };
+      container.querySelector('#fac-export').onclick = () => {
+        CampusVLab.UI.downloadCSV(
+          `staff_${activeTab}_${selectedDate}.csv`,
+          ['Roll No', 'Name', 'Class', 'Completed', 'Quiz Avg %', 'Attendance %', 'Lab Mark', 'Status'],
+          list.map(s => [s.rollNo, s.name, s.department, `${s.completed}/6`, s.avgQuiz, s.attendancePct, s.labScore ?? '', s.status])
+        );
+      };
     }
 
-    container.querySelector('#fac-search').oninput = renderRows;
-    container.querySelector('#fac-filter').onchange = renderRows;
-    container.querySelector('#fac-export').onclick = () => {
-      CampusVLab.UI.downloadCSV(
-        'cs_virtual_lab_cohort_report.csv',
-        ['Roll No', 'Student Name', 'Semester', 'Labs Completed', 'Avg Quiz Score (%)', 'Status'],
-        combined.map(s => [s.rollNo, s.name, s.sem, `${s.completed}/6`, s.avgQuiz, s.status])
-      );
-    };
-
-    renderRows();
+    draw();
   }
 
   return { render };

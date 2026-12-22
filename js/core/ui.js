@@ -93,29 +93,36 @@ CampusVLab.UI = (function () {
 
   function openProfileModal(onSaved) {
     const profile = CampusVLab.Store.get().profile;
+    const classes = ['BSc CS I', 'BSc CS II', 'BSc CS III', 'MSc CS I', 'MSc CS II'];
     openModal({
-      title: 'Student & Lab Record Profile',
+      title: 'Profile Details',
       bodyHtml: `
         <div class="grid grid-2">
           <div>
-            <label class="field-label">Student Name</label>
+            <label class="field-label">Full Name</label>
             <input id="prof-name" class="input" value="${esc(profile.name)}" />
           </div>
           <div>
-            <label class="field-label">Register / Roll No.</label>
-            <input id="prof-roll" class="input" value="${esc(profile.rollNo)}" />
+            <label class="field-label">Roll / Staff ID</label>
+            <input id="prof-roll" class="input mono" value="${esc(profile.rollNo)}" />
+          </div>
+          <div>
+            <label class="field-label">Department / Class</label>
+            <select id="prof-dept" class="select">
+              ${classes.map(c => `<option value="${c}" ${profile.department === c ? 'selected' : ''}>${c}</option>`).join('')}
+            </select>
           </div>
           <div>
             <label class="field-label">Semester</label>
             <input id="prof-sem" class="input" value="${esc(profile.semester)}" />
           </div>
-          <div>
-            <label class="field-label">Faculty Guide Name</label>
-            <input id="prof-guide" class="input" value="${esc(profile.guideName)}" />
-          </div>
         </div>
         <div class="mt-3">
-          <label class="field-label">College / Institution Name (shown on Lab Record PDF)</label>
+          <label class="field-label">Guide / Staff Name</label>
+          <input id="prof-guide" class="input" value="${esc(profile.guideName)}" />
+        </div>
+        <div class="mt-3">
+          <label class="field-label">Institution Name (for Lab Record PDF)</label>
           <input id="prof-inst" class="input" value="${esc(profile.institution)}" />
         </div>
       `,
@@ -129,9 +136,10 @@ CampusVLab.UI = (function () {
       const patch = {
         name: document.getElementById('prof-name').value.trim() || 'Student',
         rollNo: (document.getElementById('prof-roll').value.trim() || 'CS000').toUpperCase(),
-        semester: document.getElementById('prof-sem').value.trim() || 'Semester 5',
-        guideName: document.getElementById('prof-guide').value.trim() || 'Faculty Guide',
-        institution: document.getElementById('prof-inst').value.trim() || 'College of Engineering'
+        department: document.getElementById('prof-dept').value,
+        semester: document.getElementById('prof-sem').value.trim() || 'Semester 1',
+        guideName: document.getElementById('prof-guide').value.trim() || 'Staff / Lab Guide',
+        institution: document.getElementById('prof-inst').value.trim() || 'Department of Computer Science'
       };
       const btn = document.getElementById('save-prof-btn');
       btn.disabled = true;

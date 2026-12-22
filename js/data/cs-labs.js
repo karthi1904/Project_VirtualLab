@@ -47,6 +47,12 @@
       }
     ],
     obsColumns: ['Module', 'Algorithm / Operation', 'Input Size / Details', 'Key Metric'],
+    basicExperiments: [
+      { title: 'Bubble Sort Comparison', steps: 'Choose Bubble Sort, set size to 16, click Start, and note total comparisons and swaps.', expected: 'Array sorted ascending; comparisons logged in Observations.' },
+      { title: 'Quick Sort vs Bubble Sort', steps: 'Click Reset, switch to Quick Sort on the same array, and click Start.', expected: 'Quick Sort completes with far fewer comparisons than Bubble Sort.' },
+      { title: 'BST Insert & Inorder Traversal', steps: 'Open the Binary Search Tree tab, enter 42, and click Insert.', expected: 'Node 42 appears and Inorder sequence stays strictly sorted.' },
+      { title: 'Graph BFS Traversal', steps: 'Open Graph BFS / DFS tab, pick start node A, and click Run BFS.', expected: 'Nodes visited level-by-level starting from A.' }
+    ],
     tasks: [
       { id: 'dsa-1', title: 'Run Bubble Sort on a random array of at least 16 elements and record observations.', hint: 'Select Bubble Sort, set size ≥ 16, click Start.' },
       { id: 'dsa-2', title: 'Run Quick Sort or Merge Sort on the same input size and compare total comparisons.', hint: 'Compare O(n²) vs O(n log n) in the Observation Log tab.' },
@@ -119,6 +125,12 @@
       }
     ],
     obsColumns: ['SQL Query', 'Status', 'Rows Returned', 'Exec Time'],
+    basicExperiments: [
+      { title: 'Filter Students by Dept & CGPA', steps: 'Click the "Top CSE (> 8.5)" preset chip and click Execute SQL.', expected: 'Returns CSE students with CGPA above 8.5 sorted descending.' },
+      { title: 'Aggregate with GROUP BY', steps: 'Click "Group by Dept" preset and execute.', expected: 'Displays student count and average CGPA per department.' },
+      { title: 'Join 3 Tables', steps: 'Click "3-Table JOIN" preset to combine students, enrollments, and courses.', expected: 'Shows student name, course title, grade, and score.' },
+      { title: 'Insert a New Student Row', steps: 'Click "Insert Student" and then run SELECT * FROM students;', expected: '1 row inserted and visible in the result table.' }
+    ],
     tasks: [
       { id: 'dbms-1', title: 'List all Computer Science (CSE) students with CGPA greater than 8.5.', hint: "SELECT name, cgpa FROM students WHERE dept = 'CSE' AND cgpa > 8.5 ORDER BY cgpa DESC;" },
       { id: 'dbms-2', title: 'Calculate the average CGPA and student count per department using GROUP BY.', hint: 'SELECT dept, COUNT(*) AS total, AVG(cgpa) AS avg_cgpa FROM students GROUP BY dept;' },
@@ -192,6 +204,11 @@
       }
     ],
     obsColumns: ['Algorithm', 'Processes', 'Avg TAT', 'Avg WT'],
+    basicExperiments: [
+      { title: 'FCFS Scheduling Baseline', steps: 'Select FCFS and click Run Simulation on the default 4 processes.', expected: 'Gantt chart shows P1 → P2 → P3 → P4; Avg WT = 8.75.' },
+      { title: 'Round Robin Time Quantum', steps: 'Select Round Robin, set Quantum = 2, and click Run Simulation.', expected: 'CPU slices alternate every 2 time units fairly.' },
+      { title: 'Compare All Policies', steps: 'Click "Compare All Algorithms" to rank every policy by Avg Waiting Time.', expected: 'SRTF achieves the lowest average waiting time.' }
+    ],
     tasks: [
       { id: 'os-1', title: 'Simulate FCFS on the default workload and log the average waiting time.', hint: 'Select FCFS and click Run Simulation.' },
       { id: 'os-2', title: 'Run Round Robin with Time Quantum = 2 and inspect the Gantt chart slices.', hint: 'Select Round Robin, set Quantum to 2, click Run Simulation.' },
@@ -267,6 +284,11 @@
       }
     ],
     obsColumns: ['Module', 'Target / Protocol', 'Prefix / Hops', 'Result Summary'],
+    basicExperiments: [
+      { title: 'Calculate a /26 Subnet', steps: 'Enter 192.168.10.45 with prefix /26 and click Calculate & Log.', expected: 'Network = 192.168.10.0, Broadcast = 192.168.10.63, Usable = 62.' },
+      { title: 'Prefix Shift (/26 → /25)', steps: 'Slide CIDR prefix from /26 to /25.', expected: 'Usable hosts double from 62 to 126.' },
+      { title: 'Trace HTTPS Across OSI Layers', steps: 'Open Packet Journey tab, select HTTPS, and click Send Packet.', expected: 'Animates Layers 7 down to 1 across Client → Switch → Router → Firewall → Server.' }
+    ],
     tasks: [
       { id: 'net-1', title: 'Calculate subnet details for 192.168.10.45 with CIDR /26.', hint: 'Enter 192.168.10.45, slide prefix to /26, click Calculate & Log.' },
       { id: 'net-2', title: 'Observe how usable hosts double when decreasing the prefix from /26 to /25.', hint: 'Every host bit added doubles address space.' },
@@ -331,6 +353,12 @@
       }
     ],
     obsColumns: ['Circuit', 'Inputs', 'Outputs', 'Boolean Check'],
+    basicExperiments: [
+      { title: 'Basic XOR Gate', steps: 'Select Single Gate Lab → XOR, then toggle A and B.', expected: 'Output Y = 1 only when A and B differ.' },
+      { title: 'Half Adder Verification', steps: 'Choose Half Adder and set A = 1, B = 1.', expected: 'Sum = 0, Carry = 1 (active truth table row highlighted).' },
+      { title: 'Full Adder Verification', steps: 'Choose Full Adder and set A = 1, B = 1, Cin = 1.', expected: 'Sum = 1, Cout = 1.' },
+      { title: '2:1 Multiplexer Routing', steps: 'Choose 2:1 MUX, set D0 = 1, D1 = 0, and flip Select S.', expected: 'Y follows D0 when S = 0 and D1 when S = 1.' }
+    ],
     tasks: [
       { id: 'dig-1', title: 'Select the Half Adder preset and verify A=1, B=1 produces Sum=0, Carry=1.', hint: 'Toggle switches A and B ON, then click Log Observation.' },
       { id: 'dig-2', title: 'Select the Full Adder preset and test A=1, B=1, Cin=1 (Sum=1, Cout=1).', hint: 'Switch preset to Full Adder and flip all three inputs ON.' },
@@ -398,7 +426,13 @@
         ]
       }
     ],
-    obsColumns: ['Problem', 'Tests Passed', 'Status', 'Exec Time'],
+    obsColumns: ['File', 'Language', 'Status', 'Exec Time'],
+    basicExperiments: [
+      { title: 'Hello World (Python)', steps: 'Pick "Exp 1: Hello World (Python)" from the Basic Experiments dropdown and click Run Code.', expected: 'Prints greeting using your stdin name.' },
+      { title: 'Factorial (Python / Java / C / C++)', steps: 'Load Factorial in your chosen language extension and click Run Code.', expected: 'Input 5 prints "5! = 120".' },
+      { title: 'Fibonacci Series (Python)', steps: 'Load Exp 3 and enter N = 8 in Program Input (stdin).', expected: 'Prints: 0 1 1 2 3 5 8 13.' },
+      { title: 'Custom Program (Any Extension)', steps: 'Click "+ New" to create a file (.py, .java, .c, .cpp, .js, .html, .sql), write your own code, save & run.', expected: 'Code executes (or live-previews for HTML) and saves to your account.' }
+    ],
     tasks: [
       { id: 'code-1', title: 'Run and pass all test cases for Factorial of a Number.', hint: 'Select Factorial and click Run & Grade Tests.' },
       { id: 'code-2', title: 'Run and pass all test cases for Prime Number Checker.', hint: 'Verify edge cases like 1 (false) and 2 (true).' },

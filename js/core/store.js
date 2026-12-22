@@ -62,16 +62,15 @@ CampusVLab.Store = (function () {
     theme: 'light',
     role: 'student', // 'student' | 'faculty'
     profile: {
-      name: 'Aarav Sharma',
-      rollNo: 'CS22B1042',
-      department: 'Computer Science & Engineering',
-      semester: 'Semester 5',
-      institution: 'Institute of Engineering & Technology',
-      guideName: 'Prof. Meera Nair'
+      name: 'Student',
+      rollNo: 'BSC001',
+      department: 'BSc CS I',
+      semester: 'Semester 1',
+      institution: 'Department of Computer Science',
+      guideName: 'Staff / Lab Guide'
     },
-    labProgress: {
-      // [labId]: { visited, simulatorUsed, tasksCompleted: [], observations: [], notes, quiz: { answers, score, total, submittedAt }, submittedAt, status }
-    },
+    labProgress: {},
+    codeFiles: {},
     activity: [
       { time: 'Just now', text: 'Initialized CS Virtual Lab Workspace (Offline Demo Mode)' }
     ],
@@ -111,6 +110,7 @@ CampusVLab.Store = (function () {
         theme: state.theme,
         role: state.role,
         labProgress: state.labProgress,
+        codeFiles: state.codeFiles || {},
         activity: state.activity
       }).catch(() => {
         // Ignore transient offline sync errors; next action will retry
@@ -144,6 +144,7 @@ CampusVLab.Store = (function () {
         guideName: user.guideName
       },
       labProgress: ls.labProgress || {},
+      codeFiles: ls.codeFiles || {},
       activity: Array.isArray(ls.activity) && ls.activity.length ? ls.activity : fresh.activity
     });
     serverSyncEnabled = true;
@@ -356,12 +357,23 @@ CampusVLab.Store = (function () {
     };
   }
 
+  function saveCodeFiles(files) {
+    state.codeFiles = files || {};
+    save();
+  }
+
+  function getCodeFiles() {
+    return state.codeFiles || {};
+  }
+
   return {
     get,
     save,
     reset,
     hydrateFromServer,
     clearSession,
+    saveCodeFiles,
+    getCodeFiles,
     setTheme,
     setRole,
     updateProfile,

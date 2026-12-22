@@ -45,52 +45,64 @@ CampusVLab.LabShell = (function () {
     const prog = CampusVLab.Store.ensureLab(labId);
 
     const tabs = [
-      { id: 'simulator', label: 'Simulator Workbench', icon: 'play' },
-      { id: 'theory', label: 'Aim & Theory', icon: 'book' },
-      { id: 'tasks', label: `Guided Tasks (${prog.tasksCompleted.length}/${lab.tasks.length})`, icon: 'checklist' },
+      { id: 'simulator', label: 'Try It', icon: 'play' },
+      { id: 'theory', label: 'Theory', icon: 'book' },
+      { id: 'tasks', label: `Tasks (${prog.tasksCompleted.length}/${lab.tasks.length})`, icon: 'checklist' },
       { id: 'observations', label: `Observations (${prog.observations.length})`, icon: 'table' },
-      { id: 'quiz', label: 'Viva Quiz', icon: 'quiz' },
+      { id: 'quiz', label: 'Quiz', icon: 'quiz' },
       { id: 'report', label: 'Lab Record', icon: 'file' }
     ];
 
+    const role = CampusVLab.App && CampusVLab.App.getRole ? CampusVLab.App.getRole() : 'student';
     container.innerHTML = `
-      <div class="lab-header-card">
-        <div class="lab-header-top">
-          <div class="lab-header-info">
-            <div class="lab-icon-box" style="background:${lab.color};width:48px;height:48px;">${CampusVLab.Icons.get(lab.icon, 24)}</div>
-            <div>
-              <h1 class="lab-header-title">${esc(lab.title)}</h1>
-              <div class="lab-header-sub">
-                <span class="mono">${esc(lab.code)}</span>
-                <span>·</span>
-                <span>${esc(lab.semester)}</span>
-                <span>·</span>
-                <span>${esc(lab.duration)}</span>
-                <span>·</span>
-                <span class="badge ${prog.submittedAt ? 'badge-green' : 'badge-blue'}">${prog.submittedAt ? 'Submitted' : esc(prog.status)}</span>
-              </div>
-            </div>
-          </div>
-          <div style="min-width:170px;">
-            <div class="flex-between text-sm mb-2">
-              <span class="text-muted">Lab Completion</span>
-              <strong id="lab-shell-pct">${pct}%</strong>
-            </div>
-            <div class="progress-track"><div id="lab-shell-bar" class="progress-fill" style="width:${pct}%"></div></div>
+      ${role === 'student' ? `
+        <div class="student-session-bar">
+          <div><strong>Lab Session Active:</strong> ${esc(lab.shortTitle)} ${prog.submittedAt ? `<span class="badge badge-green" style="margin-left:6px;">Submitted</span>` : ''}</div>
+          <div class="flex gap-2">
+            <button id="student-submit-exit" class="btn btn-primary btn-sm">${CampusVLab.Icons.get('check', 14)} Submit &amp; Exit Lab</button>
           </div>
         </div>
-        <div class="lab-tabs" role="tablist">
-          ${tabs.map(t => `
-            <button class="lab-tab ${activeTab === t.id ? 'active' : ''}" data-tab="${t.id}" role="tab">
-              ${CampusVLab.Icons.get(t.icon, 15)}
-              <span>${esc(t.label)}</span>
-            </button>
-          `).join('')}
+      ` : ''}
+
+      <div class="lab-top-clean">
+        <div>
+          <h1 class="lab-title-clean">${esc(lab.shortTitle)}</h1>
         </div>
+        <div style="min-width:150px;">
+          <div class="flex-between text-sm mb-2">
+            <span class="text-muted">Progress</span>
+            <strong id="lab-shell-pct">${pct}%</strong>
+          </div>
+          <div class="progress-track"><div id="lab-shell-bar" class="progress-fill" style="width:${pct}%"></div></div>
+        </div>
+      </div>
+
+      <div class="lab-tabs" role="tablist">
+        ${tabs.map(t => `
+          <button class="lab-tab ${activeTab === t.id ? 'active' : ''}" data-tab="${t.id}" role="tab">
+            ${CampusVLab.Icons.get(t.icon, 15)}
+            <span>${esc(t.label)}</span>
+          </button>
+        `).join('')}
       </div>
 
       <div id="lab-tab-content"></div>
     `;
+
+    const submitExitBtn = container.querySelector('#student-submit-exit');
+    if (submitExitBtn) {
+      submitExitBtn.onclick = async () => {
+        submitExitBtn.disabled = true;
+        CampusVLab.Store.submitLabRecord(labId);
+        try {
+          await CampusVLab.API.submitSession(labId);
+          CampusVLab.UI.toast(`${lab.shortTitle} submitted & attendance recorded!`, 'success');
+        } catch (err) {
+          CampusVLab.UI.toast(err.message || 'Submitted locally', 'warning');
+        }
+        CampusVLab.App.navigate('dashboard');
+      };
+    }
 
     container.querySelectorAll('[data-tab]').forEach(btn => {
       btn.onclick = () => {
@@ -123,11 +135,24 @@ CampusVLab.LabShell = (function () {
   }
 
   function renderTheory(el, lab) {
+    const exps = lab.basicExperiments || [];
     el.innerHTML = `
       <div class="card">
         <div class="callout mb-3">
           <strong>Aim:</strong> ${esc(lab.aim)}
         </div>
+        ${exps.length ? `
+          <div class="theory-block">
+            <h3>Basic Experiments</h3>
+            ${exps.map((ex, i) => `
+              <div class="exp-card">
+                <h4>Experiment ${i + 1}: ${esc(ex.title)}</h4>
+                <p><strong>Procedure:</strong> ${esc(ex.steps)}</p>
+                ${ex.expected ? `<p class="mt-2"><strong>Expected Output:</strong> <code>${esc(ex.expected)}</code></p>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
         <div class="theory-block">
           <h3>Learning Objectives</h3>
           <ol>${lab.objectives.map(o => `<li>${esc(o)}</li>`).join('')}</ol>

@@ -3,109 +3,96 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CampusVLab — Virtual Computer Science Laboratory</title>
-  <meta name="description" content="Modular college Virtual Laboratory platform starting with Computer Science & Engineering labs. Works completely offline." />
+  <title>CampusVLab — Virtual CS Labs</title>
+  <meta name="description" content="Clean, interactive Computer Science virtual labs with login and saved progress." />
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body>
   <!-- Auth Gate (Register / Login before entering Virtual Lab) -->
   <div id="auth-screen" class="auth-screen"></div>
 
+  <!-- W3Schools-Style App Shell -->
   <div id="app" class="app-shell hidden">
-    <!-- Sidebar Navigation -->
-    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
-      <div class="sidebar-brand">
-        <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
-            <path d="M12 4h8M13 4v7.5l-6.2 11A3 3 0 0 0 9.4 27h13.2a3 3 0 0 0 2.6-4.5L19 11.5V4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M9.5 19.5h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="13.5" cy="23" r="1.4" fill="currentColor"/>
-            <circle cx="18.5" cy="22" r="1" fill="currentColor"/>
-          </svg>
-        </div>
-        <div class="brand-text">
-          <span class="brand-name">CampusVLab</span>
-          <span class="brand-sub">CS Dept · Phase 1</span>
-        </div>
-        <button id="sidebar-close-btn" class="icon-btn sidebar-close" aria-label="Close sidebar" title="Close menu"></button>
-      </div>
-
-      <div class="role-switcher" role="group" aria-label="Select portal mode">
-        <button class="role-btn active" data-role="student">Student</button>
-        <button class="role-btn" data-role="faculty">Faculty</button>
-      </div>
-
-      <nav class="sidebar-nav" id="sidebar-nav">
-        <div class="nav-section">
-          <div class="nav-section-label">Workspace</div>
-          <a href="#dashboard" class="nav-item active" data-route="dashboard">
-            <span class="nav-icon" data-icon="home"></span>
-            <span class="nav-label">Dashboard</span>
-          </a>
-          <a href="#departments" class="nav-item" data-route="departments">
-            <span class="nav-icon" data-icon="layers"></span>
-            <span class="nav-label">Departments</span>
-            <span class="nav-badge">1 / 6</span>
-          </a>
-          <a href="#faculty" class="nav-item" data-route="faculty" id="nav-faculty-link">
-            <span class="nav-icon" data-icon="users"></span>
-            <span class="nav-label">Faculty Portal</span>
-          </a>
-        </div>
-
-        <div class="nav-section">
-          <div class="nav-section-label">CS Virtual Labs</div>
-          <div id="sidebar-lab-links"></div>
-        </div>
-      </nav>
-
-      <div class="sidebar-footer">
-        <div class="student-mini" id="sidebar-profile">
-          <div class="avatar" id="profile-avatar">AS</div>
-          <div class="student-meta">
-            <div class="student-name" id="profile-name">Aarav Sharma</div>
-            <div class="student-id" id="profile-id">CS22B1042 · Sem 5</div>
-          </div>
-          <button id="edit-profile-btn" class="icon-btn" title="Edit student profile" aria-label="Edit student profile"></button>
-        </div>
-      </div>
-    </aside>
-
-    <!-- Mobile Backdrop -->
-    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
-
-    <!-- Main Area -->
-    <div class="main-area">
-      <header class="topbar">
-        <div class="topbar-left">
-          <button id="menu-toggle-btn" class="icon-btn mobile-only" aria-label="Open menu"></button>
-          <div class="breadcrumb" id="breadcrumb">
-            <span class="crumb-root">CampusVLab</span>
-            <span class="crumb-sep">/</span>
-            <span class="crumb-current">Dashboard</span>
-          </div>
-        </div>
-        <div class="topbar-right">
-          <span class="offline-pill" id="db-status-pill" title="Connected to local SQLite database via Python server">
-            <span class="status-dot"></span>
-            SQLite DB Connected
+    <!-- Top Bar (Primary Navigation) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="menu-toggle-btn" class="icon-btn sidebar-toggle" aria-label="Toggle lab menu"></button>
+        <a href="#dashboard" class="topbar-brand" data-route="dashboard">
+          <span class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
+              <path d="M12 4h8M13 4v7.5l-6.2 11A3 3 0 0 0 9.4 27h13.2a3 3 0 0 0 2.6-4.5L19 11.5V4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M9.5 19.5h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
           </span>
-          <button id="theme-toggle-btn" class="icon-btn" title="Toggle Light / Dark theme" aria-label="Toggle theme"></button>
-          <button id="reset-demo-btn" class="btn btn-ghost btn-sm" title="Reset your saved lab progress">
-            <span data-icon="rotate"></span>
-            <span class="hide-sm">Reset</span>
-          </button>
-          <button id="logout-btn" class="btn btn-secondary btn-sm" title="Log out of your account">
-            <span data-icon="logout"></span>
-            <span class="hide-sm">Logout</span>
-          </button>
+          <span class="brand-name">CampusVLab</span>
+        </a>
+
+        <nav class="topnav-links" aria-label="Main navigation">
+          <a href="#dashboard" class="topnav-link active" data-route="dashboard">Home</a>
+          <a href="#lab:dsa" class="topnav-link" data-route="lab:dsa">Labs</a>
+          <a href="#departments" class="topnav-link" data-route="departments">Classes</a>
+          <a href="#faculty" class="topnav-link hidden" data-route="faculty" id="nav-faculty-link">Staff Portal</a>
+          <a href="#admin" class="topnav-link hidden" data-route="admin" id="nav-admin-link">Super Admin</a>
+        </nav>
+      </div>
+
+      <div class="topbar-center">
+        <div class="global-search-wrap">
+          <input id="global-search" type="search" class="global-search" placeholder="Search labs (SQL, Sorting, OS...)" aria-label="Search labs" autocomplete="off" />
+          <div id="search-results" class="search-dropdown hidden"></div>
         </div>
-      </header>
+      </div>
+
+      <div class="topbar-right">
+        <button id="theme-toggle-btn" class="icon-btn" title="Toggle Light / Dark mode" aria-label="Toggle theme"></button>
+        <button id="edit-profile-btn" class="user-pill" title="Edit profile">
+          <span class="user-avatar" id="profile-avatar">AS</span>
+          <span class="user-name hide-sm" id="profile-name">Student</span>
+          <span class="role-chip student hide-sm" id="profile-role-chip">Student</span>
+        </button>
+        <button id="logout-btn" class="btn btn-outline-pill btn-sm" title="Log out">
+          <span data-icon="logout"></span>
+          <span class="hide-sm">Logout</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Secondary Horizontal Lab Strip (W3Schools Style) -->
+    <nav class="subnav" id="subnav-labs" aria-label="CS Lab quick links"></nav>
+
+    <!-- Body Frame (Sidebar shown on Lab pages, hidden on clean Home page) -->
+    <div class="workspace" id="workspace">
+      <aside id="sidebar" class="sidebar" aria-label="Lab Navigation">
+        <div class="sidebar-top">
+          <span class="sidebar-title">CS Virtual Labs</span>
+          <button id="sidebar-close-btn" class="icon-btn sidebar-close" aria-label="Close menu"></button>
+        </div>
+        <div id="sidebar-lab-links" class="sidebar-list"></div>
+        <div class="sidebar-extra">
+          <a href="#departments" class="side-link" data-route="departments">CS Classes</a>
+          <a href="#faculty" class="side-link hidden" data-route="faculty" id="side-faculty-link">Staff Portal</a>
+          <a href="#admin" class="side-link hidden" data-route="admin" id="side-admin-link">Super Admin</a>
+          <button id="reset-demo-btn" class="side-link side-link-btn">Reset Progress</button>
+        </div>
+      </aside>
+
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
 
       <main id="main-content" class="main-content" tabindex="-1">
-        <!-- Views render here dynamically -->
+        <!-- Views render here -->
       </main>
     </div>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span><strong>CampusVLab</strong> — Virtual Computer Science Labs</span>
+        <div class="footer-links">
+          <a href="#dashboard" data-route="dashboard">Home</a>
+          <a href="#departments" data-route="departments">Departments</a>
+          <a href="#faculty" data-route="faculty">Faculty</a>
+        </div>
+      </div>
+    </footer>
   </div>
 
   <!-- Modal Container -->
@@ -123,10 +110,10 @@
   <!-- Toast Notifications -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <!-- Dedicated Print Root for Academic Lab Records -->
+  <!-- Print Root -->
   <section id="print-root" class="print-root" aria-hidden="true"></section>
 
-  <!-- Scripts loaded in strict dependency order -->
+  <!-- Scripts loaded in dependency order -->
   <script src="js/core/icons.js"></script>
   <script src="js/core/api.js"></script>
   <script src="js/core/store.js"></script>
@@ -147,6 +134,7 @@
   <script src="js/views/dashboard.js"></script>
   <script src="js/views/departments.js"></script>
   <script src="js/views/faculty.js"></script>
+  <script src="js/views/admin.js"></script>
   <script src="js/views/lab-shell.js"></script>
 
   <!-- Bootstrap -->
