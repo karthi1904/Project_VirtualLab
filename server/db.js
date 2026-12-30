@@ -1,62 +1,31 @@
 // server/db.js
-// Manages 4 clean SQLite databases using Node's built-in node:sqlite:
-//   - server/databases/students.db  -> student_users
-//   - server/databases/staff.db     -> staff_users
-//   - server/databases/admin.db     -> admin_users
-//   - server/lab.db                 -> labs, exercises, student_files, submissions, marks,
-//                                      audit_logs, sessions, college_* (SQL lab sandbox)
+// Unified MySQL Database Layer (mysql2/promise) for SAASC Virtual Lab
+// Uses ONE MySQL database ("virtuallab") with SEPARATE tables for:
+//   - student_users      (Students portal)
+//   - staff_users        (Staff / Faculty portal)
+//   - admin_users        (Admin portal)
+//   - labs, exercises, test_cases, student_files, submissions,
+//     quiz_questions, quiz_submissions, audit_logs, sessions
+//   - college_students, college_courses, college_enrollments (SQL Lab sandbox)
 
-const fs = require("fs");
-const path = require("path");
 const crypto = require("crypto");
-let DatabaseSync;
-try {
-  ({ DatabaseSync } = require("node:sqlite"));
-} catch {
-  DatabaseSync = require("better-sqlite3");
-}
+const mysql = require("mysql2/promise");
 const { LABS } = require("./curriculum");
 const QUIZZES = { ...require("./quizzes_a"), ...require("./quizzes_b") };
 
-const DB_DIR = path.join(__dirname, "databases");
-fs.mkdirSync(DB_DIR, { recursive: true });
+const DB_HOST = process.env.DB_HOST || "127.0.0.1";
+const DB_PORT = Number(process.env.DB_PORT || 3306);
+const DB_USER = process.env.DB_USER || "root";
+const DB_PASSWORD = process.env.DB_PASSWORD ?? "karthi191104";
+const DB_NAME = process.env.DB_NAME || "virtuallab";
 
-const studentsDb = new DatabaseSync(path.join(DB_DIR, "students.db"));
-const staffDb = new DatabaseSync(path.join(DB_DIR, "staff.db"));
-const adminDb = new DatabaseSync(path.join(DB_DIR, "admin.db"));
-const LAB_DB_PATH = process.env.LAB_DB_PATH || path.join(__dirname, "lab.db");
-const labDb = new DatabaseSync(LAB_DB_PATH);
+let pool = null;
 
-for (const d of [studentsDb, staffDb, adminDb, labDb]) {
-  d.exec("PRAGMA journal_mode = WAL;");
-  d.exec("PRAGMA synchronous = NORMAL;");
-  d.exec("PRAGMA busy_timeout = 5000;");
-  d.exec("PRAGMA foreign_keys = ON;");
-}
-
-function checkpointDbs(mode = "PASSIVE") {
-  const safeMode = mode === "TRUNCATE" || mode === "FULL" || mode === "RESTART" ? mode : "PASSIVE";
-  for (const d of [studentsDb, staffDb, adminDb, labDb]) {
-    try {
-      d.exec(`PRAGMA wal_checkpoint(${safeMode});`);
-    } catch {
-      // non-fatal if another reader holds a snapshot
-    }
+function getPool() {
+  if (!pool) {
+    throw new Error("MySQL database pool is not initialized yet. Call initDb() first.");
   }
-}
-
-let dbClosed = false;
-function checkpointAndClose() {
-  if (dbClosed) return;
-  dbClosed = true;
-  checkpointDbs("TRUNCATE");
-  for (const d of [studentsDb, staffDb, adminDb, labDb]) {
-    try {
-      d.close();
-    } catch {
-      // ignore close errors during shutdown
-    }
-  }
+  return pool;
 }
 
 function hashPassword(password, saltHex) {
@@ -71,338 +40,409 @@ function verifyPassword(password, storedHash, saltHex) {
   return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
 }
 
-// ---------- 1. Students DB ----------
-studentsDb.exec(`
-  CREATE TABLE IF NOT EXISTS student_users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    full_name TEXT NOT NULL,
-    roll_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    class_name TEXT NOT NULL,
-    semester TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    password_salt TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    last_login_at TEXT
-  );
-`);
-
-// ---------- 2. Staff DB ----------
-staffDb.exec(`
-  CREATE TABLE IF NOT EXISTS staff_users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    full_name TEXT NOT NULL,
-    staff_id TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    class_name TEXT NOT NULL,
-    semester TEXT NOT NULL,
-    designation TEXT NOT NULL DEFAULT 'Assistant Professor',
-    password_hash TEXT NOT NULL,
-    password_salt TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    last_login_at TEXT
-  );
-`);
-
-// ---------- 3. Admin DB ----------
-adminDb.exec(`
-  CREATE TABLE IF NOT EXISTS admin_users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    full_name TEXT NOT NULL,
-    admin_id TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    class_name TEXT NOT NULL DEFAULT 'MSc CS II',
-    semester TEXT NOT NULL DEFAULT 'Sem 4',
-    title TEXT NOT NULL DEFAULT 'Super Administrator',
-    password_hash TEXT NOT NULL,
-    password_salt TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    last_login_at TEXT
-  );
-`);
-
-// ---------- 4. Shared Lab DB ----------
-labDb.exec(`
-  CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY,
-    role TEXT NOT NULL,
-    user_id INTEGER NOT NULL,
-    user_json TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS labs (
-    id TEXT PRIMARY KEY,
-    degree TEXT NOT NULL,
-    semester TEXT NOT NULL,
-    title TEXT NOT NULL,
-    short_title TEXT NOT NULL,
-    mode TEXT NOT NULL,
-    default_lang TEXT NOT NULL,
-    color TEXT NOT NULL,
-    description TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS exercises (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    lab_id TEXT,
-    language TEXT NOT NULL,
-    title TEXT NOT NULL,
-    difficulty TEXT NOT NULL DEFAULT 'Easy',
-    description TEXT NOT NULL DEFAULT '',
-    filename TEXT NOT NULL,
-    starter_code TEXT NOT NULL,
-    sample_stdin TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS test_cases (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    exercise_id INTEGER NOT NULL,
-    label TEXT NOT NULL,
-    input_data TEXT NOT NULL DEFAULT '',
-    expected_output TEXT NOT NULL,
-    is_sample INTEGER NOT NULL DEFAULT 1,
-    FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE
-  );
-
-  CREATE TABLE IF NOT EXISTS student_files (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    student_id INTEGER NOT NULL,
-    lab_id TEXT NOT NULL,
-    filename TEXT NOT NULL,
-    language TEXT NOT NULL,
-    code TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(student_id, lab_id, filename)
-  );
-
-  CREATE TABLE IF NOT EXISTS submissions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    student_id INTEGER NOT NULL,
-    student_name TEXT NOT NULL,
-    roll_no TEXT NOT NULL,
-    class_name TEXT NOT NULL,
-    semester TEXT NOT NULL,
-    lab_id TEXT NOT NULL,
-    lab_title TEXT NOT NULL,
-    filename TEXT NOT NULL,
-    language TEXT NOT NULL,
-    code TEXT NOT NULL,
-    output_text TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'Submitted',
-    mark REAL,
-    max_mark REAL NOT NULL DEFAULT 100,
-    remarks TEXT NOT NULL DEFAULT '',
-    graded_by TEXT,
-    submitted_at TEXT NOT NULL DEFAULT (datetime('now')),
-    graded_at TEXT
-  );
-
-  CREATE TABLE IF NOT EXISTS audit_logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    role TEXT NOT NULL,
-    actor_name TEXT NOT NULL,
-    actor_id TEXT NOT NULL,
-    action TEXT NOT NULL,
-    details TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS quiz_questions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    lab_id TEXT NOT NULL,
-    q_num INTEGER NOT NULL,
-    question TEXT NOT NULL,
-    options_json TEXT NOT NULL,
-    answer_index INTEGER NOT NULL,
-    explanation TEXT NOT NULL,
-    UNIQUE(lab_id, q_num)
-  );
-
-  CREATE TABLE IF NOT EXISTS quiz_submissions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    student_id INTEGER NOT NULL,
-    student_name TEXT NOT NULL,
-    roll_no TEXT NOT NULL,
-    class_name TEXT NOT NULL,
-    semester TEXT NOT NULL,
-    lab_id TEXT NOT NULL,
-    lab_title TEXT NOT NULL,
-    score INTEGER NOT NULL,
-    total INTEGER NOT NULL,
-    percent REAL NOT NULL,
-    submitted_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  -- Sample college tables for the interactive SQL Lab
-  CREATE TABLE IF NOT EXISTS college_students (
-    id INTEGER PRIMARY KEY,
-    roll_no TEXT,
-    name TEXT,
-    class_name TEXT,
-    semester TEXT,
-    cgpa REAL,
-    city TEXT
-  );
-  CREATE TABLE IF NOT EXISTS college_courses (
-    id TEXT PRIMARY KEY,
-    title TEXT,
-    credits INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS college_enrollments (
-    id INTEGER PRIMARY KEY,
-    student_id INTEGER,
-    course_id TEXT,
-    grade TEXT
-  );
-`);
-
-// Ensure exercises table has lab_id & sample_stdin columns if created by older schema
-const exCols = labDb.prepare("PRAGMA table_info(exercises)").all().map((c) => c.name);
-if (!exCols.includes("lab_id")) {
-  labDb.exec("ALTER TABLE exercises ADD COLUMN lab_id TEXT;");
-}
-if (!exCols.includes("sample_stdin")) {
-  labDb.exec("ALTER TABLE exercises ADD COLUMN sample_stdin TEXT NOT NULL DEFAULT '';");
-}
-
-// Seed default Student, Staff & Admin accounts if missing/empty
-if (!studentsDb.prepare("SELECT id FROM student_users WHERE LOWER(roll_no) = LOWER(?) OR LOWER(email) = LOWER(?)").get("STUDENT001", "student@campusvlab.edu")) {
-  const { hash, salt } = hashPassword("student123");
-  studentsDb.prepare(
-    "INSERT INTO student_users (full_name, roll_no, email, class_name, semester, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?)"
-  ).run("Aarav Kumar", "STUDENT001", "student@campusvlab.edu", "BSc CS I", "Sem 1", hash, salt);
-}
-
-if (staffDb.prepare("SELECT COUNT(*) AS c FROM staff_users").get().c === 0) {
-  const { hash, salt } = hashPassword("staff123");
-  staffDb.prepare(
-    "INSERT INTO staff_users (full_name, staff_id, email, class_name, semester, designation, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  ).run("Dr. Meera Nair", "STAFF001", "meera@campusvlab.edu", "BSc CS I", "Sem 1", "Professor", hash, salt);
-  staffDb.prepare(
-    "INSERT INTO staff_users (full_name, staff_id, email, class_name, semester, designation, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  ).run("Prof. Arjun Rao", "STAFF002", "arjun@campusvlab.edu", "MSc CS I", "Sem 1", "Associate Professor", hash, salt);
-}
-
-if (adminDb.prepare("SELECT COUNT(*) AS c FROM admin_users").get().c === 0) {
-  const { hash, salt } = hashPassword("admin123");
-  adminDb.prepare(
-    "INSERT INTO admin_users (full_name, admin_id, email, class_name, semester, title, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  ).run("Super Admin", "ADMIN001", "admin@campusvlab.edu", "MSc CS II", "Sem 4", "Super Administrator", hash, salt);
-}
-
-// Seed SQL Lab sample tables if empty
-if (labDb.prepare("SELECT COUNT(*) AS c FROM college_students").get().c === 0) {
-  const insS = labDb.prepare("INSERT INTO college_students VALUES (?, ?, ?, ?, ?, ?, ?)");
-  [
-    [1, "CS101", "Aarav Sharma", "BSc CS I", "Sem 1", 8.8, "Chennai"],
-    [2, "CS102", "Ananya Krishnan", "BSc CS II", "Sem 3", 9.3, "Madurai"],
-    [3, "CS103", "Karthik Reddy", "BSc CS III", "Sem 6", 8.1, "Coimbatore"],
-    [4, "CS104", "Priya Venkatesh", "BSc CS III", "Sem 6", 9.1, "Trichy"],
-    [5, "MS101", "Rohan Deshmukh", "MSc CS I", "Sem 1", 8.6, "Salem"],
-    [6, "MS102", "Sneha Patel", "MSc CS II", "Sem 4", 9.4, "Chennai"]
-  ].forEach((r) => insS.run(...r));
-
-  const insC = labDb.prepare("INSERT INTO college_courses VALUES (?, ?, ?)");
-  [
-    ["CS101", "C & HTML Programming", 4],
-    ["CS201", "Python Programming", 4],
-    ["CS301", "Java & Data Structures", 4],
-    ["CS601", "SQL & DBMS", 3],
-    ["MS401", "Microprocessor 8085", 4]
-  ].forEach((r) => insC.run(...r));
-
-  const insE = labDb.prepare("INSERT INTO college_enrollments VALUES (?, ?, ?, ?)");
-  [
-    [1, 1, "CS101", "A"],
-    [2, 2, "CS301", "O"],
-    [3, 3, "CS601", "A"],
-    [4, 4, "CS601", "O"],
-    [5, 6, "MS401", "O"]
-  ].forEach((r) => insE.run(...r));
-}
-
-// Re-sync 12 Individual Labs x 10 Programs = 120 Programs + 240 Quiz Questions
-const curLabIds = labDb.prepare("SELECT id FROM labs").all().map((r) => r.id).sort().join(",");
-const targetLabIds = LABS.map((l) => l.id).sort().join(",");
-const needsReseed = curLabIds !== targetLabIds;
-
-labDb.exec("BEGIN");
-try {
-  if (needsReseed) {
-    labDb.exec("DELETE FROM labs;");
-    labDb.exec("DELETE FROM exercises;");
+async function waitForMySQL(maxAttempts = 30, delayMs = 2000) {
+  let lastErr;
+  for (let i = 1; i <= maxAttempts; i++) {
+    try {
+      const conn = await mysql.createConnection({
+        host: DB_HOST,
+        port: DB_PORT,
+        user: DB_USER,
+        password: DB_PASSWORD
+      });
+      await conn.query(
+        `CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+      );
+      await conn.end();
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.log(`[MySQL] Waiting for ${DB_HOST}:${DB_PORT} (${i}/${maxAttempts})... ${err.code || err.message}`);
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
   }
-  const upsertLab = labDb.prepare(`
-    INSERT INTO labs (id, degree, semester, title, short_title, mode, default_lang, color, description)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      degree=excluded.degree, semester=excluded.semester, title=excluded.title,
-      short_title=excluded.short_title, mode=excluded.mode, default_lang=excluded.default_lang,
-      color=excluded.color, description=excluded.description
-  `);
-  const insEx = labDb.prepare(`
-    INSERT INTO exercises (lab_id, language, title, difficulty, description, filename, starter_code, sample_stdin)
-    VALUES (?, ?, ?, 'Basic', ?, ?, ?, ?)
-  `);
-  const exCount = labDb.prepare("SELECT COUNT(*) AS c FROM exercises WHERE lab_id IS NOT NULL").get().c;
+  throw lastErr;
+}
 
-  for (const lab of LABS) {
-    upsertLab.run(lab.id, lab.degree, lab.semester, lab.title, lab.shortTitle, lab.mode, lab.defaultLang, lab.color, lab.description);
-    if (needsReseed || exCount === 0) {
-      for (const p of lab.programs) {
-        insEx.run(lab.id, p.language, p.title, lab.description, p.filename, p.code, p.stdin || "");
+async function createTables(p) {
+  // 1. Students table (individual table inside virtuallab)
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS student_users (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      full_name VARCHAR(150) NOT NULL,
+      roll_no VARCHAR(60) NOT NULL,
+      email VARCHAR(190) NOT NULL,
+      class_name VARCHAR(50) NOT NULL,
+      semester VARCHAR(20) NOT NULL,
+      password_hash VARCHAR(128) NOT NULL,
+      password_salt VARCHAR(64) NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      last_login_at DATETIME NULL,
+      UNIQUE KEY uq_student_roll (roll_no),
+      UNIQUE KEY uq_student_email (email)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // 2. Staff / Faculty table (individual table inside virtuallab)
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS staff_users (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      full_name VARCHAR(150) NOT NULL,
+      staff_id VARCHAR(60) NOT NULL,
+      email VARCHAR(190) NOT NULL,
+      class_name VARCHAR(50) NOT NULL,
+      semester VARCHAR(20) NOT NULL,
+      designation VARCHAR(100) NOT NULL DEFAULT 'Assistant Professor',
+      password_hash VARCHAR(128) NOT NULL,
+      password_salt VARCHAR(64) NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      last_login_at DATETIME NULL,
+      UNIQUE KEY uq_staff_id (staff_id),
+      UNIQUE KEY uq_staff_email (email)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // 3. Admin table (individual table inside virtuallab)
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS admin_users (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      full_name VARCHAR(150) NOT NULL,
+      admin_id VARCHAR(60) NOT NULL,
+      email VARCHAR(190) NOT NULL,
+      class_name VARCHAR(50) NOT NULL DEFAULT 'MSc CS II',
+      semester VARCHAR(20) NOT NULL DEFAULT 'Sem 4',
+      title VARCHAR(100) NOT NULL DEFAULT 'Super Administrator',
+      password_hash VARCHAR(128) NOT NULL,
+      password_salt VARCHAR(64) NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      last_login_at DATETIME NULL,
+      UNIQUE KEY uq_admin_id (admin_id),
+      UNIQUE KEY uq_admin_email (email)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // 4. Shared platform tables
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      token VARCHAR(128) PRIMARY KEY,
+      role VARCHAR(20) NOT NULL,
+      user_id INT NOT NULL,
+      user_json LONGTEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS labs (
+      id VARCHAR(40) PRIMARY KEY,
+      degree VARCHAR(40) NOT NULL,
+      semester VARCHAR(20) NOT NULL,
+      title VARCHAR(150) NOT NULL,
+      short_title VARCHAR(80) NOT NULL,
+      mode VARCHAR(30) NOT NULL,
+      default_lang VARCHAR(30) NOT NULL,
+      color VARCHAR(30) NOT NULL,
+      description TEXT NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS exercises (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      lab_id VARCHAR(40) NULL,
+      language VARCHAR(30) NOT NULL,
+      title VARCHAR(200) NOT NULL,
+      difficulty VARCHAR(30) NOT NULL DEFAULT 'Basic',
+      description TEXT NOT NULL,
+      filename VARCHAR(120) NOT NULL,
+      starter_code LONGTEXT NOT NULL,
+      sample_stdin TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_exercises_lab (lab_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS student_files (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      student_id INT NOT NULL,
+      lab_id VARCHAR(40) NOT NULL,
+      filename VARCHAR(120) NOT NULL,
+      language VARCHAR(30) NOT NULL,
+      code LONGTEXT NOT NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_student_lab_file (student_id, lab_id, filename)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS submissions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      student_id INT NOT NULL,
+      student_name VARCHAR(150) NOT NULL,
+      roll_no VARCHAR(60) NOT NULL,
+      class_name VARCHAR(50) NOT NULL,
+      semester VARCHAR(20) NOT NULL,
+      lab_id VARCHAR(40) NOT NULL,
+      lab_title VARCHAR(150) NOT NULL,
+      filename VARCHAR(120) NOT NULL,
+      language VARCHAR(30) NOT NULL,
+      code LONGTEXT NOT NULL,
+      output_text LONGTEXT NOT NULL,
+      status VARCHAR(30) NOT NULL DEFAULT 'Submitted',
+      mark DOUBLE NULL,
+      max_mark DOUBLE NOT NULL DEFAULT 100,
+      remarks VARCHAR(350) NOT NULL DEFAULT '',
+      graded_by VARCHAR(150) NULL,
+      submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      graded_at DATETIME NULL,
+      INDEX idx_submissions_student (student_id),
+      INDEX idx_submissions_filter (class_name, semester, lab_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      role VARCHAR(30) NOT NULL,
+      actor_name VARCHAR(150) NOT NULL,
+      actor_id VARCHAR(60) NOT NULL,
+      action VARCHAR(60) NOT NULL,
+      details TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS quiz_questions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      lab_id VARCHAR(40) NOT NULL,
+      q_num INT NOT NULL,
+      question TEXT NOT NULL,
+      options_json TEXT NOT NULL,
+      answer_index INT NOT NULL,
+      explanation TEXT NOT NULL,
+      UNIQUE KEY uq_quiz_lab_num (lab_id, q_num)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS quiz_submissions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      student_id INT NOT NULL,
+      student_name VARCHAR(150) NOT NULL,
+      roll_no VARCHAR(60) NOT NULL,
+      class_name VARCHAR(50) NOT NULL,
+      semester VARCHAR(20) NOT NULL,
+      lab_id VARCHAR(40) NOT NULL,
+      lab_title VARCHAR(150) NOT NULL,
+      score INT NOT NULL,
+      total INT NOT NULL,
+      percent DOUBLE NOT NULL,
+      submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_quiz_student (student_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // Sample college tables for interactive SQL Lab
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS college_students (
+      id INT PRIMARY KEY,
+      roll_no VARCHAR(30),
+      name VARCHAR(120),
+      class_name VARCHAR(40),
+      semester VARCHAR(20),
+      cgpa DOUBLE,
+      city VARCHAR(80)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS college_courses (
+      id VARCHAR(20) PRIMARY KEY,
+      title VARCHAR(120),
+      credits INT
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await p.query(`
+    CREATE TABLE IF NOT EXISTS college_enrollments (
+      id INT PRIMARY KEY,
+      student_id INT,
+      course_id VARCHAR(20),
+      grade VARCHAR(10)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+}
+
+async function seedDefaults(p) {
+  // Default Student account (only if table is empty)
+  const [[stCnt]] = await p.query("SELECT COUNT(*) AS c FROM student_users");
+  if (stCnt.c === 0) {
+    const { hash, salt } = hashPassword("student123");
+    await p.query(
+      "INSERT IGNORE INTO student_users (full_name, roll_no, email, class_name, semester, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ["Aarav Kumar", "STUDENT001", "student@campusvlab.edu", "BSc CS I", "Sem 1", hash, salt]
+    );
+  }
+
+  // Default Staff account (only 1 default account if table is empty)
+  const [[sfCnt]] = await p.query("SELECT COUNT(*) AS c FROM staff_users");
+  if (sfCnt.c === 0) {
+    const { hash, salt } = hashPassword("staff123");
+    await p.query(
+      "INSERT IGNORE INTO staff_users (full_name, staff_id, email, class_name, semester, designation, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ["Dr. Meera Nair", "STAFF001", "meera@campusvlab.edu", "BSc CS I", "Sem 1", "Professor", hash, salt]
+    );
+  }
+
+  // Default Admin account (only if table is empty)
+  const [[adCnt]] = await p.query("SELECT COUNT(*) AS c FROM admin_users");
+  if (adCnt.c === 0) {
+    const { hash, salt } = hashPassword("admin123");
+    await p.query(
+      "INSERT IGNORE INTO admin_users (full_name, admin_id, email, class_name, semester, title, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ["Super Admin", "ADMIN001", "admin@campusvlab.edu", "MSc CS II", "Sem 4", "Super Administrator", hash, salt]
+    );
+  }
+
+  // Sample SQL Lab tables
+  const [[csCnt]] = await p.query("SELECT COUNT(*) AS c FROM college_students");
+  if (csCnt.c === 0) {
+    const sampleStudents = [
+      [1, "CS101", "Aarav Sharma", "BSc CS I", "Sem 1", 8.8, "Chennai"],
+      [2, "CS102", "Ananya Krishnan", "BSc CS II", "Sem 3", 9.3, "Madurai"],
+      [3, "CS103", "Karthik Reddy", "BSc CS III", "Sem 6", 8.1, "Coimbatore"],
+      [4, "CS104", "Priya Venkatesh", "BSc CS III", "Sem 6", 9.1, "Trichy"],
+      [5, "MS101", "Rohan Deshmukh", "MSc CS I", "Sem 1", 8.6, "Salem"],
+      [6, "MS102", "Sneha Patel", "MSc CS II", "Sem 4", 9.4, "Chennai"]
+    ];
+    for (const r of sampleStudents) {
+      await p.query("INSERT IGNORE INTO college_students VALUES (?, ?, ?, ?, ?, ?, ?)", r);
+    }
+
+    const sampleCourses = [
+      ["CS101", "C & HTML Programming", 4],
+      ["CS201", "Python Programming", 4],
+      ["CS301", "Java & Data Structures", 4],
+      ["CS601", "SQL & DBMS", 3],
+      ["MS401", "Microprocessor 8085", 4]
+    ];
+    for (const r of sampleCourses) {
+      await p.query("INSERT IGNORE INTO college_courses VALUES (?, ?, ?)", r);
+    }
+
+    const sampleEnroll = [
+      [1, 1, "CS101", "A"],
+      [2, 2, "CS301", "O"],
+      [3, 3, "CS601", "A"],
+      [4, 4, "CS601", "O"],
+      [5, 6, "MS401", "O"]
+    ];
+    for (const r of sampleEnroll) {
+      await p.query("INSERT IGNORE INTO college_enrollments VALUES (?, ?, ?, ?)", r);
+    }
+  }
+
+  // Sync 12 Labs x 10 Basic Programs = 120 Programs
+  const [curLabs] = await p.query("SELECT id FROM labs");
+  const curLabIds = curLabs.map((r) => r.id).sort().join(",");
+  const targetLabIds = LABS.map((l) => l.id).sort().join(",");
+  const needsReseed = curLabIds !== targetLabIds;
+
+  if (needsReseed) {
+    await p.query("DELETE FROM labs");
+    await p.query("DELETE FROM exercises");
+  }
+
+  const [[exCnt]] = await p.query("SELECT COUNT(*) AS c FROM exercises WHERE lab_id IS NOT NULL");
+  for (let idx = 0; idx < LABS.length; idx++) {
+    const lab = LABS[idx];
+    await p.query(
+      `INSERT INTO labs (id, degree, semester, title, short_title, mode, default_lang, color, description, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         degree=VALUES(degree), semester=VALUES(semester), title=VALUES(title),
+         short_title=VALUES(short_title), mode=VALUES(mode), default_lang=VALUES(default_lang),
+         color=VALUES(color), description=VALUES(description), sort_order=VALUES(sort_order)`,
+      [lab.id, lab.degree, lab.semester, lab.title, lab.shortTitle, lab.mode, lab.defaultLang, lab.color, lab.description, idx + 1]
+    );
+    if (needsReseed || exCnt.c === 0) {
+      for (const prog of lab.programs) {
+        await p.query(
+          `INSERT INTO exercises (lab_id, language, title, difficulty, description, filename, starter_code, sample_stdin)
+           VALUES (?, ?, ?, 'Basic', ?, ?, ?, ?)`,
+          [lab.id, prog.language, prog.title, lab.description, prog.filename, prog.code, prog.stdin || ""]
+        );
       }
     }
   }
 
-  // Seed 20 Quiz Questions per lab (240 MCQs total)
-  const qCount = labDb.prepare("SELECT COUNT(*) AS c FROM quiz_questions").get().c;
-  if (qCount < LABS.length * 20 || needsReseed) {
-    labDb.exec("DELETE FROM quiz_questions;");
-    const insQ = labDb.prepare(`
-      INSERT INTO quiz_questions (lab_id, q_num, question, options_json, answer_index, explanation)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
+  // Sync 20 Quiz Questions per Lab = 240 MCQs
+  const [[qCnt]] = await p.query("SELECT COUNT(*) AS c FROM quiz_questions");
+  if (qCnt.c < LABS.length * 20 || needsReseed) {
+    await p.query("DELETE FROM quiz_questions");
     for (const lab of LABS) {
       const qs = QUIZZES[lab.id] || [];
-      qs.forEach((item, idx) => {
-        insQ.run(lab.id, idx + 1, item[0], JSON.stringify(item[1]), item[2], item[3]);
-      });
+      for (let i = 0; i < qs.length; i++) {
+        const item = qs[i];
+        await p.query(
+          `INSERT INTO quiz_questions (lab_id, q_num, question, options_json, answer_index, explanation)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [lab.id, i + 1, item[0], JSON.stringify(item[1]), item[2], item[3]]
+        );
+      }
     }
   }
-  labDb.exec("COMMIT");
-} catch (err) {
-  labDb.exec("ROLLBACK");
-  throw err;
 }
 
-// Flush seeded schema & default rows from WAL into the main .db files
-checkpointDbs("TRUNCATE");
+async function initDb() {
+  await waitForMySQL();
+  pool = mysql.createPool({
+    host: DB_HOST,
+    port: DB_PORT,
+    user: DB_USER,
+    password: DB_PASSWORD,
+    database: DB_NAME,
+    waitForConnections: true,
+    connectionLimit: 10,
+    timezone: "Z",
+    dateStrings: true
+  });
+  await createTables(pool);
+  await seedDefaults(pool);
+  console.log(`[MySQL] Connected & ready -> ${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}`);
+  return pool;
+}
 
-function logAction(role, actorName, actorId, action, details = "") {
+async function logAction(role, actorName, actorId, action, details = "") {
   try {
-    labDb.prepare("INSERT INTO audit_logs (role, actor_name, actor_id, action, details) VALUES (?, ?, ?, ?, ?)").run(
-      role || "system",
-      actorName || "System",
-      actorId || "-",
-      action,
-      details
+    await getPool().query(
+      "INSERT INTO audit_logs (role, actor_name, actor_id, action, details) VALUES (?, ?, ?, ?, ?)",
+      [role || "system", actorName || "System", actorId || "-", action, details]
     );
-  } catch (e) {
+  } catch {
     // non-fatal
   }
 }
 
+async function closeDb() {
+  if (pool) {
+    await pool.end();
+    pool = null;
+  }
+}
+
 module.exports = {
-  studentsDb,
-  staffDb,
-  adminDb,
-  labDb,
+  DB_NAME,
+  DB_HOST,
+  DB_PORT,
+  DB_USER,
+  initDb,
+  getPool,
+  closeDb,
   hashPassword,
   verifyPassword,
-  logAction,
-  checkpointDbs,
-  checkpointAndClose
+  logAction
 };
