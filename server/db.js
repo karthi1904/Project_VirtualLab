@@ -32,11 +32,33 @@ if (!process.env.LAB_DB_PATH && !fs.existsSync(LAB_DB_PATH) && fs.existsSync(LEG
 const labDb = new DatabaseSync(LAB_DB_PATH);
 
 for (const d of [studentsDb, staffDb, adminDb, labDb]) {
-  // Use DELETE journal mode so every write flushes directly into the .db file
-  // (100% reliable across Docker Desktop Windows bind mounts & restarts)
-  d.exec("PRAGMA journal_mode = DELETE;");
-  d.exec("PRAGMA synchronous = FULL;");
+  d.exec("PRAGMA journal_mode = WAL;");
   d.exec("PRAGMA foreign_keys = ON;");
+}
+
+function checkpointDbs(mode = "PASSIVE") {
+  const safeMode = mode === "TRUNCATE" || mode === "FULL" || mode === "RESTART" ? mode : "PASSIVE";
+  for (const d of [studentsDb, staffDb, adminDb, labDb]) {
+    try {
+      d.exec(`PRAGMA wal_checkpoint(${safeMode});`);
+    } catch {
+      // non-fatal if another reader holds a snapshot
+    }
+  }
+}
+
+let dbClosed = false;
+function checkpointAndClose() {
+  if (dbClosed) return;
+  dbClosed = true;
+  checkpointDbs("TRUNCATE");
+  for (const d of [studentsDb, staffDb, adminDb, labDb]) {
+    try {
+      d.close();
+    } catch {
+      // ignore close errors during shutdown
+    }
+  }
 }
 
 function hashPassword(password, saltHex) {
@@ -247,7 +269,14 @@ if (!exCols.includes("sample_stdin")) {
   labDb.exec("ALTER TABLE exercises ADD COLUMN sample_stdin TEXT NOT NULL DEFAULT '';");
 }
 
-// Seed default Staff & Admin accounts if empty
+// Seed default Student, Staff & Admin accounts if missing/empty
+if (!studentsDb.prepare("SELECT id FROM student_users WHERE LOWER(roll_no) = LOWER(?) OR LOWER(email) = LOWER(?)").get("STUDENT001", "student@campusvlab.edu")) {
+  const { hash, salt } = hashPassword("student123");
+  studentsDb.prepare(
+    "INSERT INTO student_users (full_name, roll_no, email, class_name, semester, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).run("Aarav Kumar", "STUDENT001", "student@campusvlab.edu", "BSc CS I", "Sem 1", hash, salt);
+}
+
 if (staffDb.prepare("SELECT COUNT(*) AS c FROM staff_users").get().c === 0) {
   const { hash, salt } = hashPassword("staff123");
   staffDb.prepare(
@@ -351,6 +380,9 @@ try {
   throw err;
 }
 
+// Flush seeded schema & default rows from WAL into the main .db files
+checkpointDbs("TRUNCATE");
+
 function logAction(role, actorName, actorId, action, details = "") {
   try {
     labDb.prepare("INSERT INTO audit_logs (role, actor_name, actor_id, action, details) VALUES (?, ?, ?, ?, ?)").run(
@@ -372,5 +404,7 @@ module.exports = {
   labDb,
   hashPassword,
   verifyPassword,
-  logAction
+  logAction,
+  checkpointDbs,
+  checkpointAndClose
 };

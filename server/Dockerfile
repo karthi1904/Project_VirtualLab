@@ -18,6 +18,8 @@ RUN npm ci --omit=dev --omit=optional
 COPY . .
 RUN mkdir -p /app/databases
 
+VOLUME ["/app/databases"]
+
 ENV PORT=5000
 ENV LAB_DB_PATH=/app/databases/lab.db
 ENV PYTHONUNBUFFERED=1
