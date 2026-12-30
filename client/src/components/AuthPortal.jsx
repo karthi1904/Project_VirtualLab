@@ -269,6 +269,11 @@ export default function AuthPortal({ initialPortal = "student", onPortalChange, 
             </button>
           </form>
 
+          {mode === "login" && portal === "student" && (
+            <p className="mt-3 text-[11px] text-slate-500 text-center">
+              Default Student: <code>STUDENT001</code> / <code>student123</code>
+            </p>
+          )}
           {mode === "login" && portal === "staff" && (
             <p className="mt-3 text-[11px] text-slate-500 text-center">
               Default Staff: <code>STAFF001</code> / <code>staff123</code>
