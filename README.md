@@ -4,25 +4,6 @@ Full-stack Computer Science Virtual Lab built with **React (Vite) + Tailwind CSS
 
 ---
 
-## Shared Cloud Database (Turso — Optional, Recommended for Teams)
-
-By default, each computer stores data in its own local SQLite `.db` files (`students.db`, `staff.db`, `admin.db`, `lab.db`). To share **one single database across every system**, connect a free [Turso](https://turso.tech) database:
-
-1. Sign up at [turso.tech](https://turso.tech) and create a database (e.g. `saasc-virtuallab`).
-2. Copy the **Database URL** (`libsql://...`) and generate an **Auth Token**.
-3. Copy `.env.example` to `.env` (in the project root for Docker, or `server/.env` for local `start.bat`) and paste both values:
-
-```env
-TURSO_DATABASE_URL=libsql://your-db-name-your-org.turso.io
-TURSO_AUTH_TOKEN=your-turso-auth-token
-```
-
-4. Restart the app (`docker compose up -d --build` or `start.bat`). Tables, default Staff/Admin accounts, 120 programs, and 240 quiz questions seed automatically on first start.
-
-> **Never commit `.env` to GitHub** (it is already in `.gitignore`). Share the two values privately with your teammates so everyone's `.env` points to the same Turso database.
-
----
-
 ## Option 1: Run with Docker (Zero Manual Installs — Recommended)
 
 Anyone who clones this repo only needs **Docker Desktop** (no need to install Node.js, npm, Python, JDK, or GCC).
