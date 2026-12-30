@@ -7,7 +7,17 @@
 const crypto = require("crypto");
 const express = require("express");
 const cors = require("cors");
-const { studentsDb, staffDb, adminDb, labDb, hashPassword, verifyPassword, logAction } = require("./db");
+const {
+  studentsDb,
+  staffDb,
+  adminDb,
+  labDb,
+  hashPassword,
+  verifyPassword,
+  logAction,
+  checkpointDbs,
+  checkpointAndClose
+} = require("./db");
 const { CLASSES } = require("./curriculum");
 const { FAQ_CATEGORIES, FAQS, getSuggestedQuestions, answerFaqQuestion } = require("./faq");
 const {
@@ -120,17 +130,17 @@ app.post("/api/auth/:role/register", (req, res) => {
   if (!["student", "staff", "admin"].includes(role)) {
     return res.status(400).json({ error: "Invalid portal role." });
   }
-  if (!name || !identifier || !email || !password || String(password).length < 6) {
-    return res.status(400).json({ error: "Fill all fields. Password must be at least 6 characters." });
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanId = String(identifier || "").trim().toUpperCase();
+  const cleanName = String(name || "").trim();
+  const rawPassword = typeof password === "string" ? password : "";
+  if (!cleanName || !cleanId || !cleanEmail || !cleanEmail.includes("@") || rawPassword.length < 6) {
+    return res.status(400).json({ error: "Fill all fields with a valid email. Password must be at least 6 characters." });
   }
-
-  const cleanEmail = String(email).trim().toLowerCase();
-  const cleanId = String(identifier).trim().toUpperCase();
-  const cleanName = String(name).trim();
   const cleanClass = CLASSES.some((c) => c.name === className) ? className : "BSc CS I";
   const validSems = CLASSES.find((c) => c.name === cleanClass)?.semesters || ["Sem 1"];
   const cleanSem = validSems.includes(semester) ? semester : validSems[0];
-  const { hash, salt } = hashPassword(password);
+  const { hash, salt } = hashPassword(rawPassword);
 
   try {
     let row, userObj;
@@ -155,6 +165,7 @@ app.post("/api/auth/:role/register", (req, res) => {
     }
     const token = createSession(role, userObj);
     logAction(role, userObj.name, userObj.identifier, "REGISTER", `Registered into ${userObj.dbFile} (${cleanClass} · ${cleanSem})`);
+    checkpointDbs("PASSIVE");
     return res.status(201).json({ token, user: userObj });
   } catch (err) {
     if (String(err.message).includes("UNIQUE")) {
@@ -182,23 +193,27 @@ app.post("/api/auth/:role/login", (req, res) => {
     if (!row) return res.status(401).json({ error: "Student account not found in students.db. Please register first." });
     if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
     studentsDb.prepare("UPDATE student_users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
+    row = studentsDb.prepare("SELECT * FROM student_users WHERE id = ?").get(row.id);
     userObj = sanitize(row, "student", "roll_no", "students.db");
   } else if (role === "staff") {
     row = staffDb.prepare("SELECT * FROM staff_users WHERE LOWER(email)=LOWER(?) OR LOWER(staff_id)=LOWER(?)").get(q, q);
     if (!row) return res.status(401).json({ error: "Staff account not found in staff.db. Please register first." });
     if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
     staffDb.prepare("UPDATE staff_users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
+    row = staffDb.prepare("SELECT * FROM staff_users WHERE id = ?").get(row.id);
     userObj = sanitize(row, "staff", "staff_id", "staff.db");
   } else {
     row = adminDb.prepare("SELECT * FROM admin_users WHERE LOWER(email)=LOWER(?) OR LOWER(admin_id)=LOWER(?)").get(q, q);
     if (!row) return res.status(401).json({ error: "Admin account not found in admin.db. Please register first." });
     if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
     adminDb.prepare("UPDATE admin_users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
+    row = adminDb.prepare("SELECT * FROM admin_users WHERE id = ?").get(row.id);
     userObj = sanitize(row, "admin", "admin_id", "admin.db");
   }
 
   const token = createSession(role, userObj);
   logAction(role, userObj.name, userObj.identifier, "LOGIN", `Logged in via ${role} portal`);
+  checkpointDbs("PASSIVE");
   return res.json({ token, user: userObj });
 });
 
@@ -287,6 +302,7 @@ app.post("/api/student/files", authMiddleware, (req, res) => {
   `).run(req.user.id, labId, safeName, language, code);
 
   logAction(req.user.role, req.user.name, req.user.identifier, "FILE_SAVE", `${labId}/${safeName}`);
+  checkpointDbs("PASSIVE");
   const customFiles = labDb.prepare(
     "SELECT id, filename, language, code, updated_at FROM student_files WHERE student_id = ? AND lab_id = ? ORDER BY filename ASC"
   ).all(req.user.id, labId);
@@ -313,6 +329,7 @@ app.post("/api/student/submissions", authMiddleware, requireRole("student"), (re
     lab.id, lab.title, filename, language || lab.default_lang, code, String(outputText).slice(0, 10000)
   );
   logAction("student", req.user.name, req.user.identifier, "SUBMIT_RECORD", `${lab.title} · ${filename}`);
+  checkpointDbs("PASSIVE");
   res.status(201).json({ message: "Lab record submitted to Staff!", id: info.lastInsertRowid });
 });
 
@@ -350,6 +367,7 @@ app.put("/api/staff/submissions/:id/grade", authMiddleware, requireRole("staff",
   `).run(numMark, numMax, String(remarks).slice(0, 300), status, req.user.name, sub.id);
 
   logAction(req.user.role, req.user.name, req.user.identifier, "GRADE_RECORD", `Gave ${numMark}/${numMax} to ${sub.roll_no} (${sub.lab_title})`);
+  checkpointDbs("PASSIVE");
   res.json({ message: `Saved mark ${numMark}/${numMax} for ${sub.student_name}` });
 });
 
@@ -364,9 +382,11 @@ app.get("/api/labs/:labId/quiz", authMiddleware, (req, res) => {
     question: r.question,
     options: JSON.parse(r.options_json)
   }));
-  const latest = labDb.prepare(
-    "SELECT score, total, percent, submitted_at FROM quiz_submissions WHERE student_id = ? AND lab_id = ? ORDER BY id DESC LIMIT 1"
-  ).get(req.user.id, lab.id);
+  const latest = req.user.role === "student"
+    ? labDb.prepare(
+      "SELECT score, total, percent, submitted_at FROM quiz_submissions WHERE student_id = ? AND lab_id = ? ORDER BY id DESC LIMIT 1"
+    ).get(req.user.id, lab.id)
+    : null;
   res.json({ lab, questions, latest: latest || null });
 });
 
@@ -400,6 +420,7 @@ app.post("/api/student/quiz/submit", authMiddleware, (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(req.user.id, req.user.name, req.user.identifier, req.user.className, req.user.semester, lab.id, lab.title, score, total, percent);
     logAction("student", req.user.name, req.user.identifier, "SUBMIT_QUIZ", `${lab.title}: ${score}/${total} (${percent}%)`);
+    checkpointDbs("PASSIVE");
   }
   res.json({ score, total, percent, review });
 });
@@ -446,15 +467,35 @@ app.delete("/api/admin/users/:role/:id", authMiddleware, requireRole("admin"), (
   if (role === "admin" && uid === req.user.id) {
     return res.status(400).json({ error: "Cannot delete the currently signed-in admin." });
   }
-  if (role === "student") studentsDb.prepare("DELETE FROM student_users WHERE id = ?").run(uid);
-  else if (role === "staff") staffDb.prepare("DELETE FROM staff_users WHERE id = ?").run(uid);
-  else if (role === "admin") adminDb.prepare("DELETE FROM admin_users WHERE id = ?").run(uid);
+  let info;
+  if (role === "student") info = studentsDb.prepare("DELETE FROM student_users WHERE id = ?").run(uid);
+  else if (role === "staff") info = staffDb.prepare("DELETE FROM staff_users WHERE id = ?").run(uid);
+  else if (role === "admin") info = adminDb.prepare("DELETE FROM admin_users WHERE id = ?").run(uid);
   else return res.status(400).json({ error: "Invalid role." });
+  if (!info || info.changes === 0) {
+    return res.status(404).json({ error: `${role} #${uid} not found.` });
+  }
   labDb.prepare("DELETE FROM sessions WHERE role = ? AND user_id = ?").run(role, uid);
   logAction("admin", req.user.name, req.user.identifier, "DELETE_USER", `Deleted ${role} #${uid}`);
+  checkpointDbs("PASSIVE");
   res.json({ ok: true });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`SAASC Virtual Lab server running at http://localhost:${PORT}`);
 });
+
+function gracefulShutdown(signal) {
+  console.log(`${signal} received: checkpointing and closing SQLite databases...`);
+  server.close(() => {
+    checkpointAndClose();
+    process.exit(0);
+  });
+  setTimeout(() => {
+    checkpointAndClose();
+    process.exit(0);
+  }, 5000).unref();
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));

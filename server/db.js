@@ -29,7 +29,34 @@ const labDb = new DatabaseSync(LAB_DB_PATH);
 
 for (const d of [studentsDb, staffDb, adminDb, labDb]) {
   d.exec("PRAGMA journal_mode = WAL;");
+  d.exec("PRAGMA synchronous = NORMAL;");
+  d.exec("PRAGMA busy_timeout = 5000;");
   d.exec("PRAGMA foreign_keys = ON;");
+}
+
+function checkpointDbs(mode = "PASSIVE") {
+  const safeMode = mode === "TRUNCATE" || mode === "FULL" || mode === "RESTART" ? mode : "PASSIVE";
+  for (const d of [studentsDb, staffDb, adminDb, labDb]) {
+    try {
+      d.exec(`PRAGMA wal_checkpoint(${safeMode});`);
+    } catch {
+      // non-fatal if another reader holds a snapshot
+    }
+  }
+}
+
+let dbClosed = false;
+function checkpointAndClose() {
+  if (dbClosed) return;
+  dbClosed = true;
+  checkpointDbs("TRUNCATE");
+  for (const d of [studentsDb, staffDb, adminDb, labDb]) {
+    try {
+      d.close();
+    } catch {
+      // ignore close errors during shutdown
+    }
+  }
 }
 
 function hashPassword(password, saltHex) {
@@ -344,6 +371,9 @@ try {
   throw err;
 }
 
+// Flush seeded schema & default rows from WAL into the main .db files
+checkpointDbs("TRUNCATE");
+
 function logAction(role, actorName, actorId, action, details = "") {
   try {
     labDb.prepare("INSERT INTO audit_logs (role, actor_name, actor_id, action, details) VALUES (?, ?, ?, ?, ?)").run(
@@ -365,5 +395,7 @@ module.exports = {
   labDb,
   hashPassword,
   verifyPassword,
-  logAction
+  logAction,
+  checkpointDbs,
+  checkpointAndClose
 };
