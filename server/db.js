@@ -267,7 +267,14 @@ if (!exCols.includes("sample_stdin")) {
   labDb.exec("ALTER TABLE exercises ADD COLUMN sample_stdin TEXT NOT NULL DEFAULT '';");
 }
 
-// Seed default Staff & Admin accounts if empty
+// Seed default Student, Staff & Admin accounts if missing/empty
+if (!studentsDb.prepare("SELECT id FROM student_users WHERE LOWER(roll_no) = LOWER(?) OR LOWER(email) = LOWER(?)").get("STUDENT001", "student@campusvlab.edu")) {
+  const { hash, salt } = hashPassword("student123");
+  studentsDb.prepare(
+    "INSERT INTO student_users (full_name, roll_no, email, class_name, semester, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).run("Aarav Kumar", "STUDENT001", "student@campusvlab.edu", "BSc CS I", "Sem 1", hash, salt);
+}
+
 if (staffDb.prepare("SELECT COUNT(*) AS c FROM staff_users").get().c === 0) {
   const { hash, salt } = hashPassword("staff123");
   staffDb.prepare(
