@@ -74,8 +74,28 @@ export default function FAQChatbot({ user }) {
   const scrollRef = useRef(null);
   const conversationRef = useRef(null);
   const inputRef = useRef(null);
+  const catBarRef = useRef(null);
 
   const hasConversation = messages.some((m) => m.sender === "user");
+
+  // Allow desktop vertical mouse wheel to scroll the category bar horizontally
+  useEffect(() => {
+    const el = catBarRef.current;
+    if (!open || !el) return;
+    const onWheel = (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [open, categories.length]);
+
+  function scrollCategories(dir) {
+    if (!catBarRef.current) return;
+    catBarRef.current.scrollBy({ left: dir * 140, behavior: "smooth" });
+  }
 
   useEffect(() => {
     try {
@@ -235,28 +255,51 @@ export default function FAQChatbot({ user }) {
             </div>
           </div>
 
-          {/* Category Filter Bar */}
+          {/* Category Filter Bar (mouse wheel + arrows + touch scroll) */}
           {categories.length > 0 && (
-            <div className="px-3 py-2 bg-white border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-              {categories.map((cat) => {
-                const active = activeCategory === cat.id;
-                const meta = CATEGORY_META[cat.id] || { label: cat.label, icon: "•" };
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setActiveCategory(cat.id)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition flex items-center gap-1 ${
-                      active
-                        ? "bg-violet text-white shadow-sm scale-[1.02]"
-                        : "bg-freeze text-heavy hover:bg-lilac/50"
-                    }`}
-                  >
-                    <span>{meta.icon}</span>
-                    <span>{cat.label}</span>
-                  </button>
-                );
-              })}
+            <div className="relative bg-white border-b border-slate-200 flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => scrollCategories(-1)}
+                aria-label="Scroll topics left"
+                title="Scroll left"
+                className="w-6 h-8 flex items-center justify-center text-heavy hover:text-violet hover:bg-freeze/70 transition shrink-0 text-base font-bold"
+              >
+                ‹
+              </button>
+              <div
+                ref={catBarRef}
+                className="flex-1 py-2 px-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth"
+              >
+                {categories.map((cat) => {
+                  const active = activeCategory === cat.id;
+                  const meta = CATEGORY_META[cat.id] || { label: cat.label, icon: "•" };
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setActiveCategory(cat.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition flex items-center gap-1 shrink-0 ${
+                        active
+                          ? "bg-violet text-white shadow-sm scale-[1.02]"
+                          : "bg-freeze text-heavy hover:bg-lilac/50"
+                      }`}
+                    >
+                      <span>{meta.icon}</span>
+                      <span>{cat.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => scrollCategories(1)}
+                aria-label="Scroll topics right"
+                title="Scroll right"
+                className="w-6 h-8 flex items-center justify-center text-heavy hover:text-violet hover:bg-freeze/70 transition shrink-0 text-base font-bold"
+              >
+                ›
+              </button>
             </div>
           )}
 
@@ -391,17 +434,18 @@ export default function FAQChatbot({ user }) {
         </section>
       )}
 
-      {/* Floating Chat Button with Pulse Ring */}
+      {/* Compact Circular Floating Bot Button */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? "Close FAQ Chatbot" : "Open FAQ Chatbot"}
-        className="fixed bottom-5 right-5 z-40 px-4 py-3 rounded-full bg-gradient-to-r from-violet to-indigo-600 text-white shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all flex items-center gap-2 border-2 border-white"
+        title={open ? "Close FAQ Chatbot" : "Lab FAQ AI"}
+        className="fixed bottom-4 right-4 z-40 w-12 h-12 rounded-full bg-gradient-to-r from-violet to-indigo-600 text-white shadow-xl hover:shadow-2xl hover:scale-110 active:scale-95 transition-all flex items-center justify-center border-2 border-white p-0"
       >
         {!open && (
           <span className="absolute -inset-1 rounded-full bg-violet/30 animate-ping pointer-events-none" />
         )}
-        <span className="relative flex items-center gap-2">
+        <span className="relative w-full h-full flex items-center justify-center rounded-full overflow-hidden">
           {open ? (
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -410,12 +454,9 @@ export default function FAQChatbot({ user }) {
             <img
               src="/ai-chatbot-logo.jpg"
               alt="Lab FAQ AI"
-              className="w-7 h-7 rounded-full object-cover ring-2 ring-white/80 shadow-sm"
+              className="w-full h-full object-cover"
             />
           )}
-          <span className="text-xs font-extrabold hidden sm:inline">
-            {open ? "Close Help" : "Lab FAQ AI"}
-          </span>
         </span>
       </button>
     </>
