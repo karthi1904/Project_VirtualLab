@@ -7,10 +7,14 @@ services:
     ports:
       - "5000:5000"
     environment:
-      - PORT=5000
-      - LAB_DB_PATH=/app/databases/lab.db
-    volumes:
-      - ./server/databases:/app/databases
+      PORT: "5000"
+      DB_HOST: ${DB_HOST:-host.docker.internal}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-root}
+      DB_PASSWORD: ${DB_PASSWORD:-karthi191104}
+      DB_NAME: ${DB_NAME:-virtuallab}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   client:

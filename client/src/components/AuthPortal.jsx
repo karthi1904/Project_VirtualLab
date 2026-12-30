@@ -15,7 +15,7 @@ const CLASSES = [
 const PORTAL_INFO = {
   student: {
     label: "Student Portal",
-    db: "students.db",
+    db: "virtuallab.student_users",
     idLabel: "Roll No.",
     idPlaceholder: "e.g. CS25001",
     grad: "from-heavy via-violet to-ice",
@@ -23,7 +23,7 @@ const PORTAL_INFO = {
   },
   staff: {
     label: "Staff / Faculty Portal",
-    db: "staff.db",
+    db: "virtuallab.staff_users",
     idLabel: "Staff ID",
     idPlaceholder: "e.g. STAFF001",
     grad: "from-heavy via-[#3b607e] to-ice",
@@ -31,7 +31,7 @@ const PORTAL_INFO = {
   },
   admin: {
     label: "Admin Control Portal",
-    db: "admin.db",
+    db: "virtuallab.admin_users",
     idLabel: "Admin ID",
     idPlaceholder: "e.g. ADMIN001",
     grad: "from-[#2d2f3f] via-heavy to-violet",
@@ -120,7 +120,7 @@ export default function AuthPortal({ initialPortal = "student", onPortalChange, 
           </div>
 
           <div className="text-xs bg-black/25 rounded-lg px-3 py-2 border border-white/20">
-            Active DB: <code className="font-mono font-bold">server/databases/{info.db}</code>
+            MySQL Table: <code className="font-mono font-bold">{info.db}</code>
           </div>
         </div>
 

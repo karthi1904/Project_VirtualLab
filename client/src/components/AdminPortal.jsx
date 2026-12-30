@@ -72,7 +72,7 @@ export default function AdminPortal({ user }) {
         <div>
           <span className="text-xs font-bold bg-white/20 px-2.5 py-1 rounded-full">Admin Portal · Full Database Access</span>
           <h1 className="text-2xl font-extrabold mt-2">{user.name}</h1>
-          <p className="text-sm text-ice">Manage students.db, staff.db, admin.db, submissions, marks &amp; audit logs.</p>
+          <p className="text-sm text-ice">Manage MySQL <code className="font-mono">virtuallab</code> tables (student_users, staff_users, admin_users), submissions, marks &amp; audit logs.</p>
         </div>
         <button onClick={exportCSV} className="px-4 py-2 rounded-full bg-white text-heavy text-sm font-bold">
           Export {tab} CSV
@@ -121,7 +121,7 @@ export default function AdminPortal({ user }) {
                 <th className="px-4 py-2.5 text-left">Name</th>
                 <th className="px-4 py-2.5 text-left">Email</th>
                 <th className="px-4 py-2.5 text-left">Class / Sem</th>
-                <th className="px-4 py-2.5 text-left">DB File</th>
+                <th className="px-4 py-2.5 text-left">MySQL Table</th>
                 <th className="px-4 py-2.5 text-left">Action</th>
               </tr>
             </thead>

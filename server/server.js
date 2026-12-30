@@ -1,22 +1,24 @@
 // server/server.js
-// Full-Stack Express Backend for SAASC Virtual Lab
-// - Separate Auth (Login + Register) for Student, Staff, and Admin (3 separate SQLite DBs)
-// - 10 CS Labs x 10 Basic Programs = 100 Programs + Custom Student Files
-// - Student Record Submissions, Staff Grading/Marks, Admin Full DB Explorer & Audit Logs
+// Full-Stack Express Backend for SAASC Virtual Lab (MySQL "virtuallab" database)
+// Separate tables inside ONE MySQL database:
+//   - virtuallab.student_users  (Students)
+//   - virtuallab.staff_users    (Staff / Faculty)
+//   - virtuallab.admin_users    (Admins)
+//   - labs, exercises, student_files, submissions, quiz_questions, quiz_submissions, audit_logs, sessions
 
 const crypto = require("crypto");
 const express = require("express");
 const cors = require("cors");
 const {
-  studentsDb,
-  staffDb,
-  adminDb,
-  labDb,
+  DB_NAME,
+  DB_HOST,
+  DB_PORT,
+  initDb,
+  getPool,
+  closeDb,
   hashPassword,
   verifyPassword,
-  logAction,
-  checkpointDbs,
-  checkpointAndClose
+  logAction
 } = require("./db");
 const { CLASSES } = require("./curriculum");
 const { FAQ_CATEGORIES, FAQS, getSuggestedQuestions, answerFaqQuestion } = require("./faq");
@@ -36,26 +38,31 @@ app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 
 // ---------- Auth Helpers ----------
-function createSession(role, userObj) {
+async function createSession(role, userObj) {
   const token = crypto.randomBytes(32).toString("hex");
-  labDb.prepare("INSERT INTO sessions (token, role, user_id, user_json) VALUES (?, ?, ?, ?)").run(
-    token,
-    role,
-    userObj.id,
-    JSON.stringify(userObj)
+  await getPool().query(
+    "INSERT INTO sessions (token, role, user_id, user_json) VALUES (?, ?, ?, ?)",
+    [token, role, userObj.id, JSON.stringify(userObj)]
   );
   return token;
 }
 
-function authMiddleware(req, res, next) {
-  const hdr = req.headers.authorization || "";
-  const token = hdr.startsWith("Bearer ") ? hdr.slice(7).trim() : "";
-  if (!token) return res.status(401).json({ error: "Please log in first." });
-  const row = labDb.prepare("SELECT role, user_id, user_json FROM sessions WHERE token = ?").get(token);
-  if (!row) return res.status(401).json({ error: "Session expired. Please log in again." });
-  req.user = JSON.parse(row.user_json);
-  req.token = token;
-  next();
+async function authMiddleware(req, res, next) {
+  try {
+    const hdr = req.headers.authorization || "";
+    const token = hdr.startsWith("Bearer ") ? hdr.slice(7).trim() : "";
+    if (!token) return res.status(401).json({ error: "Please log in first." });
+    const [rows] = await getPool().query(
+      "SELECT role, user_id, user_json FROM sessions WHERE token = ? LIMIT 1",
+      [token]
+    );
+    if (!rows.length) return res.status(401).json({ error: "Session expired. Please log in again." });
+    req.user = JSON.parse(rows[0].user_json);
+    req.token = token;
+    next();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 }
 
 function requireRole(...roles) {
@@ -67,7 +74,7 @@ function requireRole(...roles) {
   };
 }
 
-function sanitize(row, role, idField, dbFile) {
+function sanitize(row, role, idField, tableLabel) {
   return {
     id: row.id,
     role,
@@ -77,31 +84,47 @@ function sanitize(row, role, idField, dbFile) {
     className: row.class_name,
     semester: row.semester,
     extra: row.designation || row.title || "",
-    dbFile,
+    dbFile: `${DB_NAME}.${tableLabel}`,
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at
   };
 }
 
 // ---------- Public Meta ----------
-app.get("/api/health", (req, res) => {
-  res.json({
-    status: "ok",
-    apiEngine: WANDBOX_URL,
-    counts: {
-      students: studentsDb.prepare("SELECT COUNT(*) AS c FROM student_users").get().c,
-      staff: staffDb.prepare("SELECT COUNT(*) AS c FROM staff_users").get().c,
-      admins: adminDb.prepare("SELECT COUNT(*) AS c FROM admin_users").get().c,
-      labs: labDb.prepare("SELECT COUNT(*) AS c FROM labs").get().c,
-      programs: labDb.prepare("SELECT COUNT(*) AS c FROM exercises").get().c,
-      quizzes: labDb.prepare("SELECT COUNT(*) AS c FROM quiz_questions").get().c
-    }
-  });
+app.get("/api/health", async (req, res) => {
+  try {
+    const p = getPool();
+    const [[st]] = await p.query("SELECT COUNT(*) AS c FROM student_users");
+    const [[sf]] = await p.query("SELECT COUNT(*) AS c FROM staff_users");
+    const [[ad]] = await p.query("SELECT COUNT(*) AS c FROM admin_users");
+    const [[lb]] = await p.query("SELECT COUNT(*) AS c FROM labs");
+    const [[ex]] = await p.query("SELECT COUNT(*) AS c FROM exercises");
+    const [[qz]] = await p.query("SELECT COUNT(*) AS c FROM quiz_questions");
+    res.json({
+      status: "ok",
+      database: { engine: "MySQL", host: DB_HOST, port: DB_PORT, name: DB_NAME },
+      apiEngine: WANDBOX_URL,
+      counts: {
+        students: st.c,
+        staff: sf.c,
+        admins: ad.c,
+        labs: lb.c,
+        programs: ex.c,
+        quizzes: qz.c
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ status: "error", error: err.message });
+  }
 });
 
-app.get("/api/meta", (req, res) => {
-  const labs = labDb.prepare("SELECT * FROM labs ORDER BY rowid ASC").all();
-  res.json({ classes: CLASSES, labs });
+app.get("/api/meta", async (req, res) => {
+  try {
+    const [labs] = await getPool().query("SELECT * FROM labs ORDER BY sort_order ASC, id ASC");
+    res.json({ classes: CLASSES, labs });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ---------- AI-Powered FAQ Chatbot Endpoints ----------
@@ -118,12 +141,11 @@ app.get("/api/faq", (req, res) => {
 
 app.post("/api/faq/ask", (req, res) => {
   const { question } = req.body || {};
-  const result = answerFaqQuestion(question);
-  res.json(result);
+  res.json(answerFaqQuestion(question));
 });
 
-// ---------- Separate REGISTER Endpoints (Student / Staff / Admin) ----------
-app.post("/api/auth/:role/register", (req, res) => {
+// ---------- Separate REGISTER Endpoints (MySQL tables: student_users / staff_users / admin_users) ----------
+app.post("/api/auth/:role/register", async (req, res) => {
   const role = req.params.role;
   const { name, identifier, email, className, semester, password, extra } = req.body || {};
 
@@ -143,112 +165,137 @@ app.post("/api/auth/:role/register", (req, res) => {
   const { hash, salt } = hashPassword(rawPassword);
 
   try {
-    let row, userObj;
+    const p = getPool();
+    let userObj;
     if (role === "student") {
-      const info = studentsDb.prepare(
-        "INSERT INTO student_users (full_name, roll_no, email, class_name, semester, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?)"
-      ).run(cleanName, cleanId, cleanEmail, cleanClass, cleanSem, hash, salt);
-      row = studentsDb.prepare("SELECT * FROM student_users WHERE id = ?").get(info.lastInsertRowid);
-      userObj = sanitize(row, "student", "roll_no", "students.db");
+      const [info] = await p.query(
+        "INSERT INTO student_users (full_name, roll_no, email, class_name, semester, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [cleanName, cleanId, cleanEmail, cleanClass, cleanSem, hash, salt]
+      );
+      const [[row]] = await p.query("SELECT * FROM student_users WHERE id = ?", [info.insertId]);
+      userObj = sanitize(row, "student", "roll_no", "student_users");
     } else if (role === "staff") {
-      const info = staffDb.prepare(
-        "INSERT INTO staff_users (full_name, staff_id, email, class_name, semester, designation, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-      ).run(cleanName, cleanId, cleanEmail, cleanClass, cleanSem, extra || "Assistant Professor", hash, salt);
-      row = staffDb.prepare("SELECT * FROM staff_users WHERE id = ?").get(info.lastInsertRowid);
-      userObj = sanitize(row, "staff", "staff_id", "staff.db");
+      const [info] = await p.query(
+        "INSERT INTO staff_users (full_name, staff_id, email, class_name, semester, designation, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [cleanName, cleanId, cleanEmail, cleanClass, cleanSem, extra || "Assistant Professor", hash, salt]
+      );
+      const [[row]] = await p.query("SELECT * FROM staff_users WHERE id = ?", [info.insertId]);
+      userObj = sanitize(row, "staff", "staff_id", "staff_users");
     } else {
-      const info = adminDb.prepare(
-        "INSERT INTO admin_users (full_name, admin_id, email, class_name, semester, title, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-      ).run(cleanName, cleanId, cleanEmail, cleanClass, cleanSem, extra || "Administrator", hash, salt);
-      row = adminDb.prepare("SELECT * FROM admin_users WHERE id = ?").get(info.lastInsertRowid);
-      userObj = sanitize(row, "admin", "admin_id", "admin.db");
+      const [info] = await p.query(
+        "INSERT INTO admin_users (full_name, admin_id, email, class_name, semester, title, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [cleanName, cleanId, cleanEmail, cleanClass, cleanSem, extra || "Administrator", hash, salt]
+      );
+      const [[row]] = await p.query("SELECT * FROM admin_users WHERE id = ?", [info.insertId]);
+      userObj = sanitize(row, "admin", "admin_id", "admin_users");
     }
-    const token = createSession(role, userObj);
-    logAction(role, userObj.name, userObj.identifier, "REGISTER", `Registered into ${userObj.dbFile} (${cleanClass} · ${cleanSem})`);
-    checkpointDbs("PASSIVE");
+    const token = await createSession(role, userObj);
+    await logAction(role, userObj.name, userObj.identifier, "REGISTER", `Registered into ${userObj.dbFile} (${cleanClass} · ${cleanSem})`);
     return res.status(201).json({ token, user: userObj });
   } catch (err) {
-    if (String(err.message).includes("UNIQUE")) {
-      return res.status(409).json({ error: "Email or ID is already registered in this database." });
+    if (err.code === "ER_DUP_ENTRY" || String(err.message).includes("Duplicate entry")) {
+      return res.status(409).json({ error: "Email or ID is already registered in this MySQL table." });
     }
     return res.status(500).json({ error: err.message });
   }
 });
 
 // ---------- Separate LOGIN Endpoints (Student / Staff / Admin) ----------
-app.post("/api/auth/:role/login", (req, res) => {
-  const role = req.params.role;
-  const { identifier, password } = req.body || {};
-  if (!["student", "staff", "admin"].includes(role)) {
-    return res.status(400).json({ error: "Invalid portal role." });
-  }
-  if (!identifier || !password) {
-    return res.status(400).json({ error: "Enter your Email / ID and Password." });
-  }
-  const q = String(identifier).trim();
-  let row, userObj;
+app.post("/api/auth/:role/login", async (req, res) => {
+  try {
+    const role = req.params.role;
+    const { identifier, password } = req.body || {};
+    if (!["student", "staff", "admin"].includes(role)) {
+      return res.status(400).json({ error: "Invalid portal role." });
+    }
+    if (!identifier || !password) {
+      return res.status(400).json({ error: "Enter your Email / ID and Password." });
+    }
+    const q = String(identifier).trim();
+    const p = getPool();
+    let row, userObj;
 
-  if (role === "student") {
-    row = studentsDb.prepare("SELECT * FROM student_users WHERE LOWER(email)=LOWER(?) OR LOWER(roll_no)=LOWER(?)").get(q, q);
-    if (!row) return res.status(401).json({ error: "Student account not found in students.db. Please register first." });
-    if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
-    studentsDb.prepare("UPDATE student_users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
-    row = studentsDb.prepare("SELECT * FROM student_users WHERE id = ?").get(row.id);
-    userObj = sanitize(row, "student", "roll_no", "students.db");
-  } else if (role === "staff") {
-    row = staffDb.prepare("SELECT * FROM staff_users WHERE LOWER(email)=LOWER(?) OR LOWER(staff_id)=LOWER(?)").get(q, q);
-    if (!row) return res.status(401).json({ error: "Staff account not found in staff.db. Please register first." });
-    if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
-    staffDb.prepare("UPDATE staff_users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
-    row = staffDb.prepare("SELECT * FROM staff_users WHERE id = ?").get(row.id);
-    userObj = sanitize(row, "staff", "staff_id", "staff.db");
-  } else {
-    row = adminDb.prepare("SELECT * FROM admin_users WHERE LOWER(email)=LOWER(?) OR LOWER(admin_id)=LOWER(?)").get(q, q);
-    if (!row) return res.status(401).json({ error: "Admin account not found in admin.db. Please register first." });
-    if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
-    adminDb.prepare("UPDATE admin_users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
-    row = adminDb.prepare("SELECT * FROM admin_users WHERE id = ?").get(row.id);
-    userObj = sanitize(row, "admin", "admin_id", "admin.db");
-  }
+    if (role === "student") {
+      const [rows] = await p.query("SELECT * FROM student_users WHERE LOWER(email)=LOWER(?) OR LOWER(roll_no)=LOWER(?) LIMIT 1", [q, q]);
+      row = rows[0];
+      if (!row) return res.status(401).json({ error: `Student account not found in ${DB_NAME}.student_users. Please register first.` });
+      if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
+      await p.query("UPDATE student_users SET last_login_at = UTC_TIMESTAMP() WHERE id = ?", [row.id]);
+      const [[updated]] = await p.query("SELECT * FROM student_users WHERE id = ?", [row.id]);
+      userObj = sanitize(updated, "student", "roll_no", "student_users");
+    } else if (role === "staff") {
+      const [rows] = await p.query("SELECT * FROM staff_users WHERE LOWER(email)=LOWER(?) OR LOWER(staff_id)=LOWER(?) LIMIT 1", [q, q]);
+      row = rows[0];
+      if (!row) return res.status(401).json({ error: `Staff account not found in ${DB_NAME}.staff_users. Please register first.` });
+      if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
+      await p.query("UPDATE staff_users SET last_login_at = UTC_TIMESTAMP() WHERE id = ?", [row.id]);
+      const [[updated]] = await p.query("SELECT * FROM staff_users WHERE id = ?", [row.id]);
+      userObj = sanitize(updated, "staff", "staff_id", "staff_users");
+    } else {
+      const [rows] = await p.query("SELECT * FROM admin_users WHERE LOWER(email)=LOWER(?) OR LOWER(admin_id)=LOWER(?) LIMIT 1", [q, q]);
+      row = rows[0];
+      if (!row) return res.status(401).json({ error: `Admin account not found in ${DB_NAME}.admin_users. Please register first.` });
+      if (!verifyPassword(password, row.password_hash, row.password_salt)) return res.status(401).json({ error: "Incorrect password." });
+      await p.query("UPDATE admin_users SET last_login_at = UTC_TIMESTAMP() WHERE id = ?", [row.id]);
+      const [[updated]] = await p.query("SELECT * FROM admin_users WHERE id = ?", [row.id]);
+      userObj = sanitize(updated, "admin", "admin_id", "admin_users");
+    }
 
-  const token = createSession(role, userObj);
-  logAction(role, userObj.name, userObj.identifier, "LOGIN", `Logged in via ${role} portal`);
-  checkpointDbs("PASSIVE");
-  return res.json({ token, user: userObj });
+    const token = await createSession(role, userObj);
+    await logAction(role, userObj.name, userObj.identifier, "LOGIN", `Logged in via ${role} portal`);
+    return res.json({ token, user: userObj });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 app.get("/api/auth/me", authMiddleware, (req, res) => {
   res.json({ user: req.user });
 });
 
-app.post("/api/auth/logout", authMiddleware, (req, res) => {
-  labDb.prepare("DELETE FROM sessions WHERE token = ?").run(req.token);
-  logAction(req.user.role, req.user.name, req.user.identifier, "LOGOUT", "Signed out");
-  res.json({ ok: true });
+app.post("/api/auth/logout", authMiddleware, async (req, res) => {
+  try {
+    await getPool().query("DELETE FROM sessions WHERE token = ?", [req.token]);
+    await logAction(req.user.role, req.user.name, req.user.identifier, "LOGOUT", "Signed out");
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ---------- Labs & 10 Basic Programs per Lab ----------
-app.get("/api/labs", (req, res) => {
-  const { degree, semester } = req.query;
-  let rows;
-  if (degree && semester) {
-    rows = labDb.prepare("SELECT * FROM labs WHERE degree = ? AND semester = ? ORDER BY rowid ASC").all(degree, semester);
-  } else if (degree) {
-    rows = labDb.prepare("SELECT * FROM labs WHERE degree = ? ORDER BY rowid ASC").all(degree);
-  } else {
-    rows = labDb.prepare("SELECT * FROM labs ORDER BY rowid ASC").all();
+app.get("/api/labs", async (req, res) => {
+  try {
+    const { degree, semester } = req.query;
+    const p = getPool();
+    let rows;
+    if (degree && semester) {
+      [rows] = await p.query("SELECT * FROM labs WHERE degree = ? AND semester = ? ORDER BY sort_order ASC, id ASC", [degree, semester]);
+    } else if (degree) {
+      [rows] = await p.query("SELECT * FROM labs WHERE degree = ? ORDER BY sort_order ASC, id ASC", [degree]);
+    } else {
+      [rows] = await p.query("SELECT * FROM labs ORDER BY sort_order ASC, id ASC");
+    }
+    res.json({ labs: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  res.json({ labs: rows });
 });
 
-app.get("/api/labs/:labId/programs", authMiddleware, (req, res) => {
-  const lab = labDb.prepare("SELECT * FROM labs WHERE id = ?").get(req.params.labId);
-  if (!lab) return res.status(404).json({ error: "Lab not found." });
-  const programs = labDb.prepare("SELECT * FROM exercises WHERE lab_id = ? ORDER BY id ASC").all(lab.id);
-  const customFiles = labDb.prepare(
-    "SELECT id, filename, language, code, updated_at FROM student_files WHERE student_id = ? AND lab_id = ? ORDER BY filename ASC"
-  ).all(req.user.id, lab.id);
-  res.json({ lab, programs, customFiles });
+app.get("/api/labs/:labId/programs", authMiddleware, async (req, res) => {
+  try {
+    const p = getPool();
+    const [[lab]] = await p.query("SELECT * FROM labs WHERE id = ?", [req.params.labId]);
+    if (!lab) return res.status(404).json({ error: "Lab not found." });
+    const [programs] = await p.query("SELECT * FROM exercises WHERE lab_id = ? ORDER BY id ASC", [lab.id]);
+    const [customFiles] = await p.query(
+      "SELECT id, filename, language, code, updated_at FROM student_files WHERE student_id = ? AND lab_id = ? ORDER BY filename ASC",
+      [req.user.id, lab.id]
+    );
+    res.json({ lab, programs, customFiles });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ---------- Code Execution (Batch + Interactive Terminal) ----------
@@ -288,214 +335,285 @@ app.post("/api/run/kill/:sessionId", authMiddleware, (req, res) => {
 });
 
 // ---------- Student Custom Files ----------
-app.post("/api/student/files", authMiddleware, (req, res) => {
-  const { labId, filename, language, code = "" } = req.body || {};
-  if (!labId || !filename || !language) {
-    return res.status(400).json({ error: "labId, filename, and language are required." });
-  }
-  const safeName = String(filename).trim().replace(/[^A-Za-z0-9._-]/g, "_");
-  labDb.prepare(`
-    INSERT INTO student_files (student_id, lab_id, filename, language, code, updated_at)
-    VALUES (?, ?, ?, ?, ?, datetime('now'))
-    ON CONFLICT(student_id, lab_id, filename) DO UPDATE SET
-      language = excluded.language, code = excluded.code, updated_at = datetime('now')
-  `).run(req.user.id, labId, safeName, language, code);
+app.post("/api/student/files", authMiddleware, async (req, res) => {
+  try {
+    const { labId, filename, language, code = "" } = req.body || {};
+    if (!labId || !filename || !language) {
+      return res.status(400).json({ error: "labId, filename, and language are required." });
+    }
+    const safeName = String(filename).trim().replace(/[^A-Za-z0-9._-]/g, "_");
+    const p = getPool();
+    await p.query(
+      `INSERT INTO student_files (student_id, lab_id, filename, language, code, updated_at)
+       VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP())
+       ON DUPLICATE KEY UPDATE
+         language = VALUES(language), code = VALUES(code), updated_at = UTC_TIMESTAMP()`,
+      [req.user.id, labId, safeName, language, code]
+    );
 
-  logAction(req.user.role, req.user.name, req.user.identifier, "FILE_SAVE", `${labId}/${safeName}`);
-  checkpointDbs("PASSIVE");
-  const customFiles = labDb.prepare(
-    "SELECT id, filename, language, code, updated_at FROM student_files WHERE student_id = ? AND lab_id = ? ORDER BY filename ASC"
-  ).all(req.user.id, labId);
-  res.json({ message: `Saved ${safeName}`, filename: safeName, customFiles });
+    await logAction(req.user.role, req.user.name, req.user.identifier, "FILE_SAVE", `${labId}/${safeName}`);
+    const [customFiles] = await p.query(
+      "SELECT id, filename, language, code, updated_at FROM student_files WHERE student_id = ? AND lab_id = ? ORDER BY filename ASC",
+      [req.user.id, labId]
+    );
+    res.json({ message: `Saved ${safeName}`, filename: safeName, customFiles });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-app.delete("/api/student/files/:id", authMiddleware, (req, res) => {
-  labDb.prepare("DELETE FROM student_files WHERE id = ? AND student_id = ?").run(req.params.id, req.user.id);
-  res.json({ ok: true });
+app.delete("/api/student/files/:id", authMiddleware, async (req, res) => {
+  try {
+    await getPool().query("DELETE FROM student_files WHERE id = ? AND student_id = ?", [req.params.id, req.user.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ---------- Student Submissions ----------
-app.post("/api/student/submissions", authMiddleware, requireRole("student"), (req, res) => {
-  const { labId, filename, language, code, outputText = "" } = req.body || {};
-  const lab = labDb.prepare("SELECT * FROM labs WHERE id = ?").get(labId);
-  if (!lab || !filename || typeof code !== "string") {
-    return res.status(400).json({ error: "Valid lab, filename, and code are required." });
+app.post("/api/student/submissions", authMiddleware, requireRole("student"), async (req, res) => {
+  try {
+    const { labId, filename, language, code, outputText = "" } = req.body || {};
+    const p = getPool();
+    const [[lab]] = await p.query("SELECT * FROM labs WHERE id = ?", [labId]);
+    if (!lab || !filename || typeof code !== "string") {
+      return res.status(400).json({ error: "Valid lab, filename, and code are required." });
+    }
+    const [info] = await p.query(
+      `INSERT INTO submissions (student_id, student_name, roll_no, class_name, semester, lab_id, lab_title, filename, language, code, output_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        req.user.id, req.user.name, req.user.identifier, req.user.className, req.user.semester,
+        lab.id, lab.title, filename, language || lab.default_lang, code, String(outputText).slice(0, 10000)
+      ]
+    );
+    await logAction("student", req.user.name, req.user.identifier, "SUBMIT_RECORD", `${lab.title} · ${filename}`);
+    res.status(201).json({ message: "Lab record submitted to Staff!", id: info.insertId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  const info = labDb.prepare(`
-    INSERT INTO submissions (student_id, student_name, roll_no, class_name, semester, lab_id, lab_title, filename, language, code, output_text)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    req.user.id, req.user.name, req.user.identifier, req.user.className, req.user.semester,
-    lab.id, lab.title, filename, language || lab.default_lang, code, String(outputText).slice(0, 10000)
-  );
-  logAction("student", req.user.name, req.user.identifier, "SUBMIT_RECORD", `${lab.title} · ${filename}`);
-  checkpointDbs("PASSIVE");
-  res.status(201).json({ message: "Lab record submitted to Staff!", id: info.lastInsertRowid });
 });
 
-app.get("/api/student/submissions", authMiddleware, requireRole("student"), (req, res) => {
-  const rows = labDb.prepare("SELECT * FROM submissions WHERE student_id = ? ORDER BY id DESC").all(req.user.id);
-  res.json({ submissions: rows });
+app.get("/api/student/submissions", authMiddleware, requireRole("student"), async (req, res) => {
+  try {
+    const [rows] = await getPool().query("SELECT * FROM submissions WHERE student_id = ? ORDER BY id DESC", [req.user.id]);
+    res.json({ submissions: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ---------- Staff Portal (View Records & Give Marks) ----------
-app.get("/api/staff/submissions", authMiddleware, requireRole("staff", "admin"), (req, res) => {
-  const { className, semester, labId } = req.query;
-  const clauses = [];
-  const params = [];
-  if (className && className !== "All") { clauses.push("class_name = ?"); params.push(className); }
-  if (semester && semester !== "All") { clauses.push("semester = ?"); params.push(semester); }
-  if (labId && labId !== "All") { clauses.push("lab_id = ?"); params.push(labId); }
-  const where = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
-  const rows = labDb.prepare(`SELECT * FROM submissions ${where} ORDER BY id DESC`).all(...params);
-  res.json({ submissions: rows });
+app.get("/api/staff/submissions", authMiddleware, requireRole("staff", "admin"), async (req, res) => {
+  try {
+    const { className, semester, labId } = req.query;
+    const clauses = [];
+    const params = [];
+    if (className && className !== "All") { clauses.push("class_name = ?"); params.push(className); }
+    if (semester && semester !== "All") { clauses.push("semester = ?"); params.push(semester); }
+    if (labId && labId !== "All") { clauses.push("lab_id = ?"); params.push(labId); }
+    const where = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
+    const [rows] = await getPool().query(`SELECT * FROM submissions ${where} ORDER BY id DESC`, params);
+    res.json({ submissions: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-app.put("/api/staff/submissions/:id/grade", authMiddleware, requireRole("staff", "admin"), (req, res) => {
-  const { mark, maxMark = 100, remarks = "", status = "Graded" } = req.body || {};
-  const numMark = Number(mark);
-  const numMax = Math.max(1, Number(maxMark) || 100);
-  if (Number.isNaN(numMark) || numMark < 0 || numMark > numMax) {
-    return res.status(400).json({ error: `Mark must be between 0 and ${numMax}.` });
+app.put("/api/staff/submissions/:id/grade", authMiddleware, requireRole("staff", "admin"), async (req, res) => {
+  try {
+    const { mark, maxMark = 100, remarks = "", status = "Graded" } = req.body || {};
+    const numMark = Number(mark);
+    const numMax = Math.max(1, Number(maxMark) || 100);
+    if (Number.isNaN(numMark) || numMark < 0 || numMark > numMax) {
+      return res.status(400).json({ error: `Mark must be between 0 and ${numMax}.` });
+    }
+    const p = getPool();
+    const [[sub]] = await p.query("SELECT * FROM submissions WHERE id = ?", [req.params.id]);
+    if (!sub) return res.status(404).json({ error: "Submission not found." });
+
+    await p.query(
+      `UPDATE submissions SET mark = ?, max_mark = ?, remarks = ?, status = ?, graded_by = ?, graded_at = UTC_TIMESTAMP()
+       WHERE id = ?`,
+      [numMark, numMax, String(remarks).slice(0, 300), status, req.user.name, sub.id]
+    );
+    await logAction(req.user.role, req.user.name, req.user.identifier, "GRADE_RECORD", `Gave ${numMark}/${numMax} to ${sub.roll_no} (${sub.lab_title})`);
+    res.json({ message: `Saved mark ${numMark}/${numMax} for ${sub.student_name}` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  const sub = labDb.prepare("SELECT * FROM submissions WHERE id = ?").get(req.params.id);
-  if (!sub) return res.status(404).json({ error: "Submission not found." });
-
-  labDb.prepare(`
-    UPDATE submissions SET mark = ?, max_mark = ?, remarks = ?, status = ?, graded_by = ?, graded_at = datetime('now')
-    WHERE id = ?
-  `).run(numMark, numMax, String(remarks).slice(0, 300), status, req.user.name, sub.id);
-
-  logAction(req.user.role, req.user.name, req.user.identifier, "GRADE_RECORD", `Gave ${numMark}/${numMax} to ${sub.roll_no} (${sub.lab_title})`);
-  checkpointDbs("PASSIVE");
-  res.json({ message: `Saved mark ${numMark}/${numMax} for ${sub.student_name}` });
 });
 
 // ---------- 20-Question Quiz per Lab ----------
-app.get("/api/labs/:labId/quiz", authMiddleware, (req, res) => {
-  const lab = labDb.prepare("SELECT id, title FROM labs WHERE id = ?").get(req.params.labId);
-  if (!lab) return res.status(404).json({ error: "Lab not found." });
-  const rows = labDb.prepare("SELECT id, q_num, question, options_json FROM quiz_questions WHERE lab_id = ? ORDER BY q_num ASC").all(lab.id);
-  const questions = rows.map((r) => ({
-    id: r.id,
-    qNum: r.q_num,
-    question: r.question,
-    options: JSON.parse(r.options_json)
-  }));
-  const latest = req.user.role === "student"
-    ? labDb.prepare(
-      "SELECT score, total, percent, submitted_at FROM quiz_submissions WHERE student_id = ? AND lab_id = ? ORDER BY id DESC LIMIT 1"
-    ).get(req.user.id, lab.id)
-    : null;
-  res.json({ lab, questions, latest: latest || null });
-});
-
-app.post("/api/student/quiz/submit", authMiddleware, (req, res) => {
-  const { labId, answers } = req.body || {};
-  const lab = labDb.prepare("SELECT id, title FROM labs WHERE id = ?").get(labId);
-  if (!lab || !answers || typeof answers !== "object") {
-    return res.status(400).json({ error: "Valid labId and answers map are required." });
-  }
-  const rows = labDb.prepare("SELECT * FROM quiz_questions WHERE lab_id = ? ORDER BY q_num ASC").all(lab.id);
-  let score = 0;
-  const review = rows.map((r) => {
-    const picked = Number(answers[r.id]);
-    const correct = picked === r.answer_index;
-    if (correct) score++;
-    return {
+app.get("/api/labs/:labId/quiz", authMiddleware, async (req, res) => {
+  try {
+    const p = getPool();
+    const [[lab]] = await p.query("SELECT id, title FROM labs WHERE id = ?", [req.params.labId]);
+    if (!lab) return res.status(404).json({ error: "Lab not found." });
+    const [rows] = await p.query("SELECT id, q_num, question, options_json FROM quiz_questions WHERE lab_id = ? ORDER BY q_num ASC", [lab.id]);
+    const questions = rows.map((r) => ({
       id: r.id,
       qNum: r.q_num,
-      picked: Number.isNaN(picked) ? -1 : picked,
-      answerIndex: r.answer_index,
-      correct,
-      explanation: r.explanation
-    };
-  });
-  const total = rows.length || 1;
-  const percent = Math.round((score / total) * 100);
-
-  if (req.user.role === "student") {
-    labDb.prepare(`
-      INSERT INTO quiz_submissions (student_id, student_name, roll_no, class_name, semester, lab_id, lab_title, score, total, percent)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(req.user.id, req.user.name, req.user.identifier, req.user.className, req.user.semester, lab.id, lab.title, score, total, percent);
-    logAction("student", req.user.name, req.user.identifier, "SUBMIT_QUIZ", `${lab.title}: ${score}/${total} (${percent}%)`);
-    checkpointDbs("PASSIVE");
+      question: r.question,
+      options: JSON.parse(r.options_json)
+    }));
+    let latest = null;
+    if (req.user.role === "student") {
+      const [lr] = await p.query(
+        "SELECT score, total, percent, submitted_at FROM quiz_submissions WHERE student_id = ? AND lab_id = ? ORDER BY id DESC LIMIT 1",
+        [req.user.id, lab.id]
+      );
+      latest = lr[0] || null;
+    }
+    res.json({ lab, questions, latest });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  res.json({ score, total, percent, review });
 });
 
-app.get("/api/student/quizzes", authMiddleware, requireRole("student"), (req, res) => {
-  const rows = labDb.prepare("SELECT * FROM quiz_submissions WHERE student_id = ? ORDER BY id DESC").all(req.user.id);
-  res.json({ quizzes: rows });
+app.post("/api/student/quiz/submit", authMiddleware, async (req, res) => {
+  try {
+    const { labId, answers } = req.body || {};
+    const p = getPool();
+    const [[lab]] = await p.query("SELECT id, title FROM labs WHERE id = ?", [labId]);
+    if (!lab || !answers || typeof answers !== "object") {
+      return res.status(400).json({ error: "Valid labId and answers map are required." });
+    }
+    const [rows] = await p.query("SELECT * FROM quiz_questions WHERE lab_id = ? ORDER BY q_num ASC", [lab.id]);
+    let score = 0;
+    const review = rows.map((r) => {
+      const picked = Number(answers[r.id]);
+      const correct = picked === r.answer_index;
+      if (correct) score++;
+      return {
+        id: r.id,
+        qNum: r.q_num,
+        picked: Number.isNaN(picked) ? -1 : picked,
+        answerIndex: r.answer_index,
+        correct,
+        explanation: r.explanation
+      };
+    });
+    const total = rows.length || 1;
+    const percent = Math.round((score / total) * 100);
+
+    if (req.user.role === "student") {
+      await p.query(
+        `INSERT INTO quiz_submissions (student_id, student_name, roll_no, class_name, semester, lab_id, lab_title, score, total, percent)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [req.user.id, req.user.name, req.user.identifier, req.user.className, req.user.semester, lab.id, lab.title, score, total, percent]
+      );
+      await logAction("student", req.user.name, req.user.identifier, "SUBMIT_QUIZ", `${lab.title}: ${score}/${total} (${percent}%)`);
+    }
+    res.json({ score, total, percent, review });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-app.get("/api/staff/quizzes", authMiddleware, requireRole("staff", "admin"), (req, res) => {
-  const rows = labDb.prepare("SELECT * FROM quiz_submissions ORDER BY id DESC LIMIT 200").all();
-  res.json({ quizzes: rows });
+app.get("/api/student/quizzes", authMiddleware, requireRole("student"), async (req, res) => {
+  try {
+    const [rows] = await getPool().query("SELECT * FROM quiz_submissions WHERE student_id = ? ORDER BY id DESC", [req.user.id]);
+    res.json({ quizzes: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/staff/quizzes", authMiddleware, requireRole("staff", "admin"), async (req, res) => {
+  try {
+    const [rows] = await getPool().query("SELECT * FROM quiz_submissions ORDER BY id DESC LIMIT 200");
+    res.json({ quizzes: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ---------- Admin Portal (Full Database Explorer) ----------
-app.get("/api/admin/overview", authMiddleware, requireRole("admin"), (req, res) => {
-  const students = studentsDb.prepare("SELECT * FROM student_users ORDER BY id DESC").all().map((r) => sanitize(r, "student", "roll_no", "students.db"));
-  const staff = staffDb.prepare("SELECT * FROM staff_users ORDER BY id DESC").all().map((r) => sanitize(r, "staff", "staff_id", "staff.db"));
-  const admins = adminDb.prepare("SELECT * FROM admin_users ORDER BY id DESC").all().map((r) => sanitize(r, "admin", "admin_id", "admin.db"));
-  const submissions = labDb.prepare("SELECT * FROM submissions ORDER BY id DESC LIMIT 300").all();
-  const quizzes = labDb.prepare("SELECT * FROM quiz_submissions ORDER BY id DESC LIMIT 300").all();
-  const logs = labDb.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 300").all();
-  res.json({
-    stats: {
-      students: students.length,
-      staff: staff.length,
-      admins: admins.length,
-      submissions: submissions.length,
-      quizSubmits: quizzes.length,
-      logs: logs.length
-    },
-    students,
-    staff,
-    admins,
-    submissions,
-    quizzes,
-    logs
+app.get("/api/admin/overview", authMiddleware, requireRole("admin"), async (req, res) => {
+  try {
+    const p = getPool();
+    const [studentRows] = await p.query("SELECT * FROM student_users ORDER BY id DESC");
+    const [staffRows] = await p.query("SELECT * FROM staff_users ORDER BY id DESC");
+    const [adminRows] = await p.query("SELECT * FROM admin_users ORDER BY id DESC");
+    const [submissions] = await p.query("SELECT * FROM submissions ORDER BY id DESC LIMIT 300");
+    const [quizzes] = await p.query("SELECT * FROM quiz_submissions ORDER BY id DESC LIMIT 300");
+    const [logs] = await p.query("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 300");
+
+    const students = studentRows.map((r) => sanitize(r, "student", "roll_no", "student_users"));
+    const staff = staffRows.map((r) => sanitize(r, "staff", "staff_id", "staff_users"));
+    const admins = adminRows.map((r) => sanitize(r, "admin", "admin_id", "admin_users"));
+
+    res.json({
+      stats: {
+        students: students.length,
+        staff: staff.length,
+        admins: admins.length,
+        submissions: submissions.length,
+        quizSubmits: quizzes.length,
+        logs: logs.length
+      },
+      students,
+      staff,
+      admins,
+      submissions,
+      quizzes,
+      logs
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete("/api/admin/users/:role/:id", authMiddleware, requireRole("admin"), async (req, res) => {
+  try {
+    const { role, id } = req.params;
+    const uid = Number(id);
+    if (role === "admin" && uid === req.user.id) {
+      return res.status(400).json({ error: "Cannot delete the currently signed-in admin." });
+    }
+    const p = getPool();
+    let result;
+    if (role === "student") [result] = await p.query("DELETE FROM student_users WHERE id = ?", [uid]);
+    else if (role === "staff") [result] = await p.query("DELETE FROM staff_users WHERE id = ?", [uid]);
+    else if (role === "admin") [result] = await p.query("DELETE FROM admin_users WHERE id = ?", [uid]);
+    else return res.status(400).json({ error: "Invalid role." });
+    if (!result || result.affectedRows === 0) {
+      return res.status(404).json({ error: `${role} #${uid} not found.` });
+    }
+    await p.query("DELETE FROM sessions WHERE role = ? AND user_id = ?", [role, uid]);
+    await logAction("admin", req.user.name, req.user.identifier, "DELETE_USER", `Deleted ${role} #${uid}`);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- Start Server After MySQL Connects ----------
+let server;
+async function start() {
+  await initDb();
+  server = app.listen(PORT, () => {
+    console.log(`SAASC Virtual Lab server running at http://localhost:${PORT} (MySQL: ${DB_NAME})`);
   });
-});
-
-app.delete("/api/admin/users/:role/:id", authMiddleware, requireRole("admin"), (req, res) => {
-  const { role, id } = req.params;
-  const uid = Number(id);
-  if (role === "admin" && uid === req.user.id) {
-    return res.status(400).json({ error: "Cannot delete the currently signed-in admin." });
-  }
-  let info;
-  if (role === "student") info = studentsDb.prepare("DELETE FROM student_users WHERE id = ?").run(uid);
-  else if (role === "staff") info = staffDb.prepare("DELETE FROM staff_users WHERE id = ?").run(uid);
-  else if (role === "admin") info = adminDb.prepare("DELETE FROM admin_users WHERE id = ?").run(uid);
-  else return res.status(400).json({ error: "Invalid role." });
-  if (!info || info.changes === 0) {
-    return res.status(404).json({ error: `${role} #${uid} not found.` });
-  }
-  labDb.prepare("DELETE FROM sessions WHERE role = ? AND user_id = ?").run(role, uid);
-  logAction("admin", req.user.name, req.user.identifier, "DELETE_USER", `Deleted ${role} #${uid}`);
-  checkpointDbs("PASSIVE");
-  res.json({ ok: true });
-});
-
-const server = app.listen(PORT, () => {
-  console.log(`SAASC Virtual Lab server running at http://localhost:${PORT}`);
-});
+}
 
 function gracefulShutdown(signal) {
-  console.log(`${signal} received: checkpointing and closing SQLite databases...`);
-  server.close(() => {
-    checkpointAndClose();
+  console.log(`${signal} received: closing HTTP server & MySQL pool...`);
+  const done = async () => {
+    await closeDb().catch(() => {});
     process.exit(0);
-  });
-  setTimeout(() => {
-    checkpointAndClose();
-    process.exit(0);
-  }, 5000).unref();
+  };
+  if (server) server.close(() => done());
+  else done();
+  setTimeout(() => done(), 5000).unref();
 }
 
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+
+start().catch((err) => {
+  console.error("Failed to start SAASC Virtual Lab server:", err);
+  process.exit(1);
+});

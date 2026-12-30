@@ -13,7 +13,7 @@ const os = require("os");
 const path = require("path");
 const axios = require("axios");
 const { spawn, spawnSync } = require("child_process");
-const { labDb } = require("./db");
+const { getPool } = require("./db");
 
 const WANDBOX_URL = process.env.WANDBOX_URL || "https://wandbox.org/api/compile.json";
 const MAX_SESSION_MS = 60_000; // 60s safety timeout for interactive programs
@@ -92,11 +92,11 @@ function runLocal(cmd, args, { input = "", cwd, timeout = 5000 }) {
   return spawnSync(cmd, args, { input, cwd, encoding: "utf8", timeout, maxBuffer: 1024 * 1024 });
 }
 
-function executeSQL(code) {
+async function executeSQL(code) {
   const cleaned = String(code || "").trim().replace(/;+\s*$/, "");
   if (!cleaned) return { ok: false, stdout: "", stderr: "SQL query is empty.", columns: [], rows: [] };
 
-  const forbidden = /\b(sessions|student_users|staff_users|admin_users|audit_logs|submissions|student_files|labs|exercises|test_cases|quiz_questions|quiz_submissions)\b/i;
+  const forbidden = /\b(sessions|student_users|staff_users|admin_users|audit_logs|submissions|student_files|labs|exercises|test_cases|quiz_questions|quiz_submissions|information_schema|mysql|performance_schema|sys)\b/i;
   if (forbidden.test(cleaned)) {
     return {
       ok: false,
@@ -109,23 +109,22 @@ function executeSQL(code) {
 
   const t0 = Date.now();
   try {
-    if (/^\s*(SELECT|WITH|PRAGMA)\b/i.test(cleaned)) {
-      const rows = labDb.prepare(cleaned).all();
-      const columns = rows.length ? Object.keys(rows[0]) : [];
-      return { ok: true, stdout: `${rows.length} row(s) returned`, stderr: "", columns, rows, engine: "SQLite Sandbox", durationMs: Date.now() - t0 };
+    const [result] = await getPool().query(cleaned);
+    if (Array.isArray(result)) {
+      const columns = result.length ? Object.keys(result[0]) : [];
+      return { ok: true, stdout: `${result.length} row(s) returned`, stderr: "", columns, rows: result, engine: "MySQL Sandbox", durationMs: Date.now() - t0 };
     }
-    const info = labDb.prepare(cleaned).run();
     return {
       ok: true,
-      stdout: `Query OK. Changes: ${info.changes ?? 0}`,
+      stdout: `Query OK. Affected rows: ${result.affectedRows ?? 0}`,
       stderr: "",
-      columns: ["changes"],
-      rows: [{ changes: info.changes ?? 0 }],
-      engine: "SQLite Sandbox",
+      columns: ["affected_rows"],
+      rows: [{ affected_rows: result.affectedRows ?? 0 }],
+      engine: "MySQL Sandbox",
       durationMs: Date.now() - t0
     };
   } catch (err) {
-    return { ok: false, stdout: "", stderr: err.message, columns: [], rows: [], engine: "SQLite Sandbox", durationMs: Date.now() - t0 };
+    return { ok: false, stdout: "", stderr: err.message, columns: [], rows: [], engine: "MySQL Sandbox", durationMs: Date.now() - t0 };
   }
 }
 
