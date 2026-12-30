@@ -61,8 +61,19 @@ export default function AuthPortal({ initialPortal = "student", onPortalChange, 
   });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [dbMode, setDbMode] = useState("local");
+
+  useEffect(() => {
+    API.health()
+      .then((h) => {
+        if (h?.dbMode) setDbMode(h.dbMode);
+      })
+      .catch(() => {});
+  }, []);
 
   const info = PORTAL_INFO[portal];
+  const activeDbLabel = dbMode === "turso" ? `Turso Cloud (${portal}_users)` : `server/databases/${info.db}`;
+  const shortDbLabel = dbMode === "turso" ? "Turso Cloud DB (shared across systems)" : info.db;
   const activeClass = CLASSES.find((c) => c.name === form.className) || CLASSES[0];
 
   function switchPortal(p) {
@@ -120,7 +131,7 @@ export default function AuthPortal({ initialPortal = "student", onPortalChange, 
           </div>
 
           <div className="text-xs bg-black/25 rounded-lg px-3 py-2 border border-white/20">
-            Active DB: <code className="font-mono font-bold">server/databases/{info.db}</code>
+            Active DB: <code className="font-mono font-bold">{activeDbLabel}</code>
           </div>
         </div>
 
@@ -148,7 +159,7 @@ export default function AuthPortal({ initialPortal = "student", onPortalChange, 
             {info.label} — {mode === "login" ? "Sign In" : "Create Account"}
           </h2>
           <p className="text-xs text-slate-500 mb-4">
-            Stored securely inside <code>{info.db}</code>
+            Stored securely inside <code>{shortDbLabel}</code>
           </p>
 
           {error && (
