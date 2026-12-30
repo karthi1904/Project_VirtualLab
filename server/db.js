@@ -18,6 +18,10 @@ const DB_PORT = Number(process.env.DB_PORT || 3306);
 const DB_USER = process.env.DB_USER || "root";
 const DB_PASSWORD = process.env.DB_PASSWORD ?? "karthi191104";
 const DB_NAME = process.env.DB_NAME || "virtuallab";
+const DB_SSL = String(process.env.DB_SSL || "false").toLowerCase() === "true";
+
+// Cloud MySQL providers (TiDB Cloud, Aiven, etc.) require TLS/SSL connections.
+const SSL_CONFIG = DB_SSL ? { minVersion: "TLSv1.2", rejectUnauthorized: false } : undefined;
 
 let pool = null;
 
@@ -44,15 +48,24 @@ async function waitForMySQL(maxAttempts = 30, delayMs = 2000) {
   let lastErr;
   for (let i = 1; i <= maxAttempts; i++) {
     try {
-      const conn = await mysql.createConnection({
+      const connOpts = {
         host: DB_HOST,
         port: DB_PORT,
         user: DB_USER,
-        password: DB_PASSWORD
-      });
-      await conn.query(
-        `CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-      );
+        password: DB_PASSWORD,
+        ...(SSL_CONFIG ? { ssl: SSL_CONFIG } : {})
+      };
+      const conn = await mysql.createConnection(connOpts);
+      try {
+        await conn.query(
+          `CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+        );
+      } catch (dbErr) {
+        // Some managed cloud MySQL tiers pre-create DB_NAME and restrict CREATE DATABASE.
+        if (dbErr.code !== "ER_DBACCESS_DENIED_ERROR" && dbErr.code !== "ER_SPECIFIC_ACCESS_DENIED_ERROR") {
+          throw dbErr;
+        }
+      }
       await conn.end();
       return;
     } catch (err) {
@@ -405,6 +418,7 @@ async function initDb() {
     user: DB_USER,
     password: DB_PASSWORD,
     database: DB_NAME,
+    ...(SSL_CONFIG ? { ssl: SSL_CONFIG } : {}),
     waitForConnections: true,
     connectionLimit: 10,
     timezone: "Z",
@@ -412,7 +426,7 @@ async function initDb() {
   });
   await createTables(pool);
   await seedDefaults(pool);
-  console.log(`[MySQL] Connected & ready -> ${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}`);
+  console.log(`[MySQL] Connected & ready -> ${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}${DB_SSL ? " (SSL)" : ""}`);
   return pool;
 }
 
