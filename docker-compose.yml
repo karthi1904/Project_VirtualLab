@@ -1,4 +1,22 @@
 services:
+  mysql:
+    image: mysql:8.0
+    container_name: saasc-vlab-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-karthi191104}
+      MYSQL_DATABASE: ${DB_NAME:-virtuallab}
+    ports:
+      - "${MYSQL_HOST_PORT:-3306}:3306"
+    volumes:
+      - saasc_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    restart: unless-stopped
+
   server:
     build:
       context: ./server
@@ -8,11 +26,15 @@ services:
       - "5000:5000"
     environment:
       PORT: "5000"
-      DB_HOST: ${DB_HOST:-host.docker.internal}
+      DB_HOST: ${DB_HOST:-mysql}
       DB_PORT: ${DB_PORT:-3306}
       DB_USER: ${DB_USER:-root}
       DB_PASSWORD: ${DB_PASSWORD:-karthi191104}
       DB_NAME: ${DB_NAME:-virtuallab}
+      DB_SSL: ${DB_SSL:-false}
+    depends_on:
+      mysql:
+        condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
@@ -27,3 +49,6 @@ services:
     depends_on:
       - server
     restart: unless-stopped
+
+volumes:
+  saasc_mysql_data:
