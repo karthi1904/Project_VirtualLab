@@ -92,7 +92,7 @@ function runLocal(cmd, args, { input = "", cwd, timeout = 5000 }) {
   return spawnSync(cmd, args, { input, cwd, encoding: "utf8", timeout, maxBuffer: 1024 * 1024 });
 }
 
-async function executeSQL(code) {
+function executeSQL(code) {
   const cleaned = String(code || "").trim().replace(/;+\s*$/, "");
   if (!cleaned) return { ok: false, stdout: "", stderr: "SQL query is empty.", columns: [], rows: [] };
 
@@ -110,11 +110,11 @@ async function executeSQL(code) {
   const t0 = Date.now();
   try {
     if (/^\s*(SELECT|WITH|PRAGMA)\b/i.test(cleaned)) {
-      const rows = await labDb.prepare(cleaned).all();
+      const rows = labDb.prepare(cleaned).all();
       const columns = rows.length ? Object.keys(rows[0]) : [];
       return { ok: true, stdout: `${rows.length} row(s) returned`, stderr: "", columns, rows, engine: "SQLite Sandbox", durationMs: Date.now() - t0 };
     }
-    const info = await labDb.prepare(cleaned).run();
+    const info = labDb.prepare(cleaned).run();
     return {
       ok: true,
       stdout: `Query OK. Changes: ${info.changes ?? 0}`,
@@ -173,7 +173,7 @@ async function runCode({ language, code, stdin = "" }) {
   const lang = String(language || "").toLowerCase().trim();
   const t0 = Date.now();
 
-  if (lang === "sql") return await executeSQL(code);
+  if (lang === "sql") return executeSQL(code);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cvlab-"));
   try {
@@ -353,7 +353,7 @@ async function startInteractiveRun({ userId, language, code, stdin = "" }) {
   const t0 = Date.now();
 
   if (lang === "sql") {
-    return { interactive: false, result: await executeSQL(code) };
+    return { interactive: false, result: executeSQL(code) };
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cvlab-i-"));
