@@ -2,11 +2,12 @@ services:
   mysql:
     image: mysql:8.0
     container_name: saasc-vlab-mysql
+    profiles: ["local-mysql"]
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-karthi191104}
       MYSQL_DATABASE: ${DB_NAME:-virtuallab}
     ports:
-      - "${MYSQL_HOST_PORT:-3306}:3306"
+      - "${MYSQL_HOST_PORT:-3307}:3306"
     volumes:
       - saasc_mysql_data:/var/lib/mysql
     healthcheck:
@@ -32,9 +33,6 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-karthi191104}
       DB_NAME: ${DB_NAME:-virtuallab}
       DB_SSL: ${DB_SSL:-false}
-    depends_on:
-      mysql:
-        condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
