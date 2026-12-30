@@ -163,6 +163,8 @@ export default function LabSimulator({ lab, user, onBack }) {
   const isHtml = language === "html";
   const is8085 = language === "asm8085";
   const isDsa = lab.mode === "dsa";
+  const hasWorkflow = is8085 || isHtml; // Workflow UI shown only for 8085 (plus live preview for HTML)
+  const showWorkflowButton = is8085; // DSA uses its dedicated Workflow tab; 8085 keeps Workflow button
 
   function notify(msg) {
     setToast(msg);
@@ -604,11 +606,16 @@ export default function LabSimulator({ lab, user, onBack }) {
     URL.revokeObjectURL(url);
   }
 
-  // Clicking Run focuses cleanly on ONLY Workflow + Output (Terminal)!
+  // Clicking Run focuses cleanly on Workflow + Output for 8085/HTML, or Editor + Output for all other labs
   function focusRunOutput() {
-    setShowExplorer(false);
-    setShowEditor(false);
-    setShowWorkflow(true);
+    if (hasWorkflow) {
+      setShowExplorer(false);
+      setShowEditor(false);
+      setShowWorkflow(true);
+    } else {
+      setShowWorkflow(false);
+      setShowEditor(true);
+    }
     setShowTerminal(true);
     setTermTab("TERMINAL");
   }
@@ -838,7 +845,7 @@ export default function LabSimulator({ lab, user, onBack }) {
   const errCount = phase === "error" ? 1 : 0;
   const cmdString = (CMD_PREVIEW[language] || CMD_PREVIEW.python)(filename);
   const statusBarBg = phase === "error" ? "bg-rose-700" : phase === "success" ? "bg-emerald-700" : "bg-[#007acc]";
-  const isRunOnlyView = !isDsa && viewMode === "code" && !showEditor && showWorkflow;
+  const isRunOnlyView = !isDsa && hasWorkflow && viewMode === "code" && !showEditor && showWorkflow;
 
   // VS Code double-arrow drag handle helpers
   const HResizer = ({ onMouseDown, title }) => (
@@ -866,8 +873,8 @@ export default function LabSimulator({ lab, user, onBack }) {
     <>
       <HResizer onMouseDown={startTerminalResize} title="Drag up/down to resize Terminal" />
       <section
-        style={{ height: (showEditor || (!isDsa && showWorkflow) || (isDsa && viewMode === "visual")) ? `${terminalH}px` : undefined }}
-        className={`${(showEditor || (!isDsa && showWorkflow) || (isDsa && viewMode === "visual")) ? "shrink-0" : "flex-1"} flex flex-col bg-[#0b0f19] min-h-[100px]`}
+        style={{ height: (showEditor || (!isDsa && hasWorkflow && showWorkflow) || (isDsa && viewMode === "visual")) ? `${terminalH}px` : undefined }}
+        className={`${(showEditor || (!isDsa && hasWorkflow && showWorkflow) || (isDsa && viewMode === "visual")) ? "shrink-0" : "flex-1"} flex flex-col bg-[#0b0f19] min-h-[100px]`}
       >
         <div className="px-3 bg-[#101522] border-b border-[#262d42] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-4 text-[11px] font-mono uppercase tracking-wider">
@@ -1039,7 +1046,7 @@ export default function LabSimulator({ lab, user, onBack }) {
                   <button onClick={() => setShowEditor((v) => !v)} title="Show / Hide Editor" className={`px-2 py-1 rounded text-[11px] font-bold border ${showEditor ? "bg-[#232a3e] border-ice text-ice" : "border-[#2a3248] text-slate-400 hover:text-white"}`}>
                     Editor
                   </button>
-                  {!isDsa && (
+                  {showWorkflowButton && (
                     <button onClick={() => setShowWorkflow((v) => !v)} title="Show / Hide Workflow" className={`px-2 py-1 rounded text-[11px] font-bold border ${showWorkflow ? "bg-[#232a3e] border-emerald-400 text-emerald-300" : "border-[#2a3248] text-slate-400 hover:text-white"}`}>
                       Workflow
                     </button>
@@ -1107,22 +1114,24 @@ export default function LabSimulator({ lab, user, onBack }) {
             >
               {"{}"}
             </button>
-            <button
-              onClick={() => {
-                if (isDsa) {
-                  setViewMode("visual");
-                } else if (viewMode !== "code") {
-                  setViewMode("code");
-                  setShowWorkflow(true);
-                } else {
-                  setShowWorkflow((v) => !v);
-                }
-              }}
-              title={isDsa ? "Open DSA Workflow" : "Show/Hide Workflow"}
-              className={`w-8 h-8 rounded-lg grid place-items-center text-sm ${(isDsa ? viewMode === "visual" : showWorkflow) ? "bg-[#232a3e] text-emerald-300 border-l-2 border-emerald-400" : "text-slate-400 hover:text-white"}`}
-            >
-              ⚡
-            </button>
+            {(isDsa || showWorkflowButton) && (
+              <button
+                onClick={() => {
+                  if (isDsa) {
+                    setViewMode("visual");
+                  } else if (viewMode !== "code") {
+                    setViewMode("code");
+                    setShowWorkflow(true);
+                  } else {
+                    setShowWorkflow((v) => !v);
+                  }
+                }}
+                title={isDsa ? "Open DSA Workflow" : "Show/Hide Workflow"}
+                className={`w-8 h-8 rounded-lg grid place-items-center text-sm ${(isDsa ? viewMode === "visual" : showWorkflow) ? "bg-[#232a3e] text-emerald-300 border-l-2 border-emerald-400" : "text-slate-400 hover:text-white"}`}
+              >
+                ⚡
+              </button>
+            )}
             <button onClick={() => setShowTerminal((v) => !v)} title="Show/Hide Terminal (Ctrl+`)" className={`w-8 h-8 rounded-lg grid place-items-center text-xs font-mono font-bold ${showTerminal ? "bg-[#232a3e] text-ice border-l-2 border-ice" : "text-slate-400 hover:text-white"}`}>
               &gt;_
             </button>
@@ -1297,8 +1306,8 @@ export default function LabSimulator({ lab, user, onBack }) {
                 </>
               )}
 
-              {/* Resizable Workflow Panel (non-DSA labs only; DSA uses its Workflow tab!) */}
-              {!isDsa && showWorkflow && (
+              {/* Resizable Workflow Panel (8085 Workflow & HTML Live Preview only; DSA uses its Workflow tab!) */}
+              {!isDsa && hasWorkflow && showWorkflow && (
                 <>
                   {showEditor && <HResizer onMouseDown={startWorkflowResize} title="Drag up/down to resize Workflow Panel" />}
                   <section
@@ -1325,7 +1334,7 @@ export default function LabSimulator({ lab, user, onBack }) {
               )}
 
               {/* Empty state hint if user hid all panels */}
-              {!showEditor && (isDsa || !showWorkflow) && !showTerminal && (
+              {!showEditor && (!hasWorkflow || !showWorkflow) && !showTerminal && (
                 <div className="flex-1 grid place-items-center text-slate-400 text-sm gap-3 p-6 text-center">
                   <div>
                     <p className="mb-3">All panels are hidden.</p>

@@ -145,7 +145,7 @@ export default function App() {
           {user ? (
             <>
               <span className="hidden sm:inline text-xs font-semibold text-slate-600">
-                {user.name} · {user.identifier} ({user.className} {user.semester})
+                {user.name} · {user.identifier}{user.role !== "admin" ? ` (${user.className} ${user.semester})` : ""}
               </span>
               <button
                 onClick={() => handleLogout(user.role)}
@@ -154,11 +154,7 @@ export default function App() {
                 Logout
               </button>
             </>
-          ) : (
-            <span className="hidden sm:inline text-xs font-semibold text-slate-500">
-              Click ☰ menu to switch Student / Staff / Admin
-            </span>
-          )}
+          ) : null}
         </div>
       </header>
 

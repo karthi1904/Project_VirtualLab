@@ -103,24 +103,20 @@ export default function AuthPortal({ initialPortal = "student", onPortalChange, 
     <div className="min-h-[calc(100vh-56px)] bg-gradient-to-br from-ice via-freeze to-lilac flex items-center justify-center p-4">
       <div className="w-full max-w-4xl bg-white rounded-2xl shadow-xl overflow-hidden border border-slate-200 grid grid-cols-1 md:grid-cols-12">
         {/* Left Portal Panel */}
-        <div className={`md:col-span-5 bg-gradient-to-br ${info.grad} text-white p-8 flex flex-col justify-between gap-6`}>
-          <div>
-            <div className="flex items-center gap-3 mb-6">
-              <img src="/saasc-logo.jpg" alt="SAASC Logo" className="w-14 h-14 rounded-xl object-contain bg-white p-1 shadow-md shrink-0" />
+        <div className={`md:col-span-5 bg-gradient-to-br ${info.grad} text-white p-8 flex flex-col justify-center items-center text-center`}>
+          <div className="flex flex-col items-center">
+            <div className="flex flex-col items-center gap-3 mb-5">
+              <img src="/saasc-logo.jpg" alt="SAASC Logo" className="w-16 h-16 rounded-2xl object-contain bg-white p-1.5 shadow-md shrink-0" />
               <div>
                 <div className="text-xl font-extrabold tracking-tight leading-tight">SAASC Virtual Lab</div>
                 <div className="text-[11px] text-white/85 leading-snug">Srimad Andavan Arts &amp; Science College, Srirangam</div>
               </div>
             </div>
-            <span className="inline-block text-[11px] uppercase tracking-wider font-bold bg-white/20 px-2.5 py-1 rounded-full mb-3">
+            <span className="inline-block text-[11px] uppercase tracking-wider font-bold bg-white/20 px-3 py-1 rounded-full mb-3">
               {info.label}
             </span>
             <h1 className="text-3xl font-extrabold leading-tight mb-3">Virtual CS Lab Simulator</h1>
-            <p className="text-sm text-white/90 leading-relaxed">{info.desc}</p>
-          </div>
-
-          <div className="text-xs bg-black/25 rounded-lg px-3 py-2 border border-white/20">
-            Active DB: <code className="font-mono font-bold">server/databases/{info.db}</code>
+            <p className="text-sm text-white/90 leading-relaxed max-w-xs">{info.desc}</p>
           </div>
         </div>
 
@@ -144,12 +140,9 @@ export default function AuthPortal({ initialPortal = "student", onPortalChange, 
             </button>
           </div>
 
-          <h2 className="text-xl font-extrabold text-heavy mb-1">
+          <h2 className="text-xl font-extrabold text-heavy mb-4">
             {info.label} — {mode === "login" ? "Sign In" : "Create Account"}
           </h2>
-          <p className="text-xs text-slate-500 mb-4">
-            Stored securely inside <code>{info.db}</code>
-          </p>
 
           {error && (
             <div className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
@@ -195,28 +188,30 @@ export default function AuthPortal({ initialPortal = "student", onPortalChange, 
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-heavy mb-1">Class</label>
-                    <select
-                      value={form.className}
-                      onChange={(e) => handleClassChange(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-violet"
-                    >
-                      {CLASSES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-                    </select>
+                {portal !== "admin" && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-heavy mb-1">Class</label>
+                      <select
+                        value={form.className}
+                        onChange={(e) => handleClassChange(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-violet"
+                      >
+                        {CLASSES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-heavy mb-1">Semester</label>
+                      <select
+                        value={form.semester}
+                        onChange={(e) => setForm({ ...form, semester: e.target.value })}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-violet"
+                      >
+                        {activeClass.semesters.map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-heavy mb-1">Semester</label>
-                    <select
-                      value={form.semester}
-                      onChange={(e) => setForm({ ...form, semester: e.target.value })}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-violet"
-                    >
-                      {activeClass.semesters.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </div>
-                </div>
+                )}
               </>
             )}
 

@@ -113,38 +113,12 @@ export default function WorkflowPanel({
         : phase === "running" ? "text-amber-300"
           : "text-ice";
 
-  // Specialized HTML / Fullstack view: compact workflow strip + live preview side by side
+  // HTML / Fullstack view: clean full-width live browser preview (no workflow/DOM box)
   if (language === "html") {
     return (
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 p-3 bg-[#0d111a] h-full min-h-0 overflow-auto">
-        <div className={`xl:col-span-4 rounded-xl border bg-[#111726] p-3 flex flex-col gap-2.5 ${frameBorder}`}>
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider">
-            <span className={accentText}>Memory · DOM</span>
-            <span className="text-slate-400">html5</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {memItems.map((it) => (
-              <div key={it.name} className="rounded-lg border border-[#2a3248] bg-[#0b0f19] p-2 text-center">
-                <div className="text-[10px] text-slate-400">{it.name}</div>
-                <div className="text-xs font-mono font-bold text-emerald-300">{it.val}</div>
-              </div>
-            ))}
-          </div>
-          <div className="space-y-1.5 mt-1">
-            {steps.map((lbl, i) => {
-              const done = phase === "success" || (phase === "running" && i < activeStep);
-              const cur = phase === "running" && i === activeStep;
-              return (
-                <div key={lbl} className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px] font-mono ${done ? "border-emerald-500/70 bg-emerald-500/10 text-emerald-200" : cur ? "border-amber-400 bg-amber-500/10 text-amber-200" : "border-[#252c40] bg-[#0b0f19] text-slate-400"}`}>
-                  <span>{i + 1}. {lbl}</span>
-                  <span>{done ? "✓" : cur ? "..." : "•"}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-        <div className={`xl:col-span-8 rounded-xl border overflow-hidden flex flex-col bg-white min-h-[200px] ${frameBorder}`}>
-          <div className="px-3 py-1 bg-[#161b2a] border-b border-[#2a3248] text-[11px] font-mono text-ice flex justify-between">
+      <div className="p-3 bg-[#0d111a] h-full min-h-0 flex flex-col">
+        <div className={`flex-1 rounded-xl border overflow-hidden flex flex-col bg-white min-h-[200px] ${frameBorder}`}>
+          <div className="px-3 py-1.5 bg-[#161b2a] border-b border-[#2a3248] text-[11px] font-mono text-ice flex justify-between shrink-0">
             <span>LIVE BROWSER PREVIEW</span>
             <span className="text-emerald-400">● ready</span>
           </div>
