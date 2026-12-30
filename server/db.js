@@ -287,17 +287,13 @@ async function seedDefaults(p) {
     );
   }
 
-  // Default Staff accounts (only if table is empty)
+  // Default Staff account (only 1 default account if table is empty)
   const [[sfCnt]] = await p.query("SELECT COUNT(*) AS c FROM staff_users");
   if (sfCnt.c === 0) {
     const { hash, salt } = hashPassword("staff123");
     await p.query(
       "INSERT IGNORE INTO staff_users (full_name, staff_id, email, class_name, semester, designation, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       ["Dr. Meera Nair", "STAFF001", "meera@campusvlab.edu", "BSc CS I", "Sem 1", "Professor", hash, salt]
-    );
-    await p.query(
-      "INSERT IGNORE INTO staff_users (full_name, staff_id, email, class_name, semester, designation, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      ["Prof. Arjun Rao", "STAFF002", "arjun@campusvlab.edu", "MSc CS I", "Sem 1", "Associate Professor", hash, salt]
     );
   }
 
