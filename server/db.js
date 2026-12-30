@@ -24,11 +24,18 @@ fs.mkdirSync(DB_DIR, { recursive: true });
 const studentsDb = new DatabaseSync(path.join(DB_DIR, "students.db"));
 const staffDb = new DatabaseSync(path.join(DB_DIR, "staff.db"));
 const adminDb = new DatabaseSync(path.join(DB_DIR, "admin.db"));
-const LAB_DB_PATH = process.env.LAB_DB_PATH || path.join(__dirname, "lab.db");
+const LEGACY_LAB_DB = path.join(__dirname, "lab.db");
+const LAB_DB_PATH = process.env.LAB_DB_PATH || path.join(DB_DIR, "lab.db");
+if (!process.env.LAB_DB_PATH && !fs.existsSync(LAB_DB_PATH) && fs.existsSync(LEGACY_LAB_DB)) {
+  fs.copyFileSync(LEGACY_LAB_DB, LAB_DB_PATH);
+}
 const labDb = new DatabaseSync(LAB_DB_PATH);
 
 for (const d of [studentsDb, staffDb, adminDb, labDb]) {
-  d.exec("PRAGMA journal_mode = WAL;");
+  // Use DELETE journal mode so every write flushes directly into the .db file
+  // (100% reliable across Docker Desktop Windows bind mounts & restarts)
+  d.exec("PRAGMA journal_mode = DELETE;");
+  d.exec("PRAGMA synchronous = FULL;");
   d.exec("PRAGMA foreign_keys = ON;");
 }
 

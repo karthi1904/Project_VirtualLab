@@ -10,7 +10,7 @@ services:
       - PORT=5000
       - LAB_DB_PATH=/app/databases/lab.db
     volumes:
-      - saasc_data:/app/databases
+      - ./server/databases:/app/databases
     restart: unless-stopped
 
   client:
@@ -23,6 +23,3 @@ services:
     depends_on:
       - server
     restart: unless-stopped
-
-volumes:
-  saasc_data:
